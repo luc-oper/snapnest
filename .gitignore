@@ -1,0 +1,15 @@
+# Bí mật: cookie Instagram và hồ sơ Chrome đã đăng nhập
+data/
+
+# Ảnh/video đã tải
+downloads/
+thư viện ảnh/
+
+# Môi trường Python
+.venv/
+__pycache__/
+*.pyc
+.env
+
+# Cấu hình cục bộ của Claude Code
+.claude/

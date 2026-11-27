@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SocialGrab — Tool Cào Ảnh Instagram & TikTok</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">SG</div>
+        <div>
+          <h1>SocialGrab</h1>
+          <p class="subtitle">Tool cào ảnh, carousel, slideshow, stories, highlights & hashtag từ Instagram và TikTok</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="sessionBadge" class="session-badge status-warn">
+          <span class="dot"></span>
+          <span id="sessionBadgeText">Chưa cấu hình cookie</span>
+        </div>
+        <button id="btnOpenSessionModal" class="btn btn-secondary">Cài đặt Cookie</button>
+        <button id="btnOpenFolder" class="btn btn-ghost" title="Mở thư mục lưu ảnh trên Windows">Mở thư mục tải</button>
+      </div>
+    </header>
+
+    <!-- Main Layout -->
+    <main class="main-grid">
+      <!-- Left Column: Downloader Controls -->
+      <section class="card control-panel">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-mode="profile">IG Profile</button>
+          <button class="tab" data-mode="posts">IG Link Bài viết</button>
+          <button class="tab" data-mode="stories">IG Stories / Reels</button>
+          <button class="tab" data-mode="hashtag">IG Hashtag</button>
+          <button class="tab tab-tiktok" data-mode="tiktok_profile">TikTok Kênh</button>
+          <button class="tab tab-tiktok" data-mode="tiktok_posts">TikTok Link</button>
+        </div>
+
+        <form id="downloadForm" class="form-body">
+          <!-- Mode: Profile -->
+          <div class="mode-section active" data-section="profile">
+            <label class="field-label" for="profileTargets">Username hoặc link Profile (mỗi dòng 1 tài khoản)</label>
+            <textarea id="profileTargets" rows="3" placeholder="Ví dụ:&#10;natgeo&#10;https://www.instagram.com/instagram/"></textarea>
+
+            <div class="grid-3">
+              <div class="field">
+                <label class="field-label" for="profileMaxPosts">Số bài tối đa (0 = tất cả)</label>
+                <input id="profileMaxPosts" type="number" min="0" value="20" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="profileDateFrom">Từ ngày (tùy chọn)</label>
+                <input id="profileDateFrom" type="date" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="profileDateTo">Đến ngày (tùy chọn)</label>
+                <input id="profileDateTo" type="date" />
+              </div>
+            </div>
+
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="profileIncludeAvatar" /> Tải thêm ảnh đại diện (Avatar)</label>
+              <label class="checkbox"><input type="checkbox" id="profileUseBrowser" checked /> Dùng trình duyệt Chrome thật (khuyên dùng — ít bị Instagram chặn)</label>
+            </div>
+          </div>
+
+          <!-- Mode: Posts -->
+          <div class="mode-section" data-section="posts">
+            <label class="field-label" for="postTargets">Danh sách link bài viết / Carousel / Reel hoặc Shortcode (mỗi dòng 1 link)</label>
+            <textarea id="postTargets" rows="5" placeholder="Ví dụ:&#10;https://www.instagram.com/p/Cxxxxxxxxxx/&#10;https://www.instagram.com/reel/Cyyyyyyyyyy/&#10;Czzzzzzzzzz"></textarea>
+            <label class="checkbox"><input type="checkbox" id="postUseBrowser" checked /> Dùng trình duyệt Chrome thật (khuyên dùng — ít bị Instagram chặn)</label>
+            <p class="hint">Tự động tải toàn bộ ảnh trong bài viết nhiều ảnh (Carousel / Sidecar). Chế độ trình duyệt dùng cookie đã lưu, chạy ẩn, cần cài Google Chrome.</p>
+          </div>
+
+          <!-- Mode: Stories / Highlights / Reels -->
+          <div class="mode-section" data-section="stories">
+            <label class="field-label" for="storyTargets">Username hoặc link Profile (mỗi dòng 1 tài khoản)</label>
+            <textarea id="storyTargets" rows="3" placeholder="Ví dụ:&#10;natgeo"></textarea>
+
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="optFetchStories" checked /> Stories hiện tại (24h)</label>
+              <label class="checkbox"><input type="checkbox" id="optFetchHighlights" checked /> Highlights (Tin nổi bật)</label>
+              <label class="checkbox"><input type="checkbox" id="optFetchReels" /> Reels (Video ngắn)</label>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="storyMaxReels">Số Reels tối đa (nếu chọn Reels)</label>
+                <input id="storyMaxReels" type="number" min="1" value="10" />
+              </div>
+            </div>
+            <p class="hint">Lưu ý: Tải Stories và Highlights bắt buộc phải đăng nhập bằng Cookie.</p>
+          </div>
+
+          <!-- Mode: Hashtag -->
+          <div class="mode-section" data-section="hashtag">
+            <label class="field-label" for="hashtagTargets">Hashtag (không cần dấu #, mỗi dòng 1 hashtag)</label>
+            <textarea id="hashtagTargets" rows="3" placeholder="Ví dụ:&#10;photography&#10;vietnamtravel"></textarea>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="hashtagMaxPosts">Số bài tối đa mỗi hashtag</label>
+                <input id="hashtagMaxPosts" type="number" min="1" value="20" />
+              </div>
+              <div class="field align-end">
+                <label class="checkbox"><input type="checkbox" id="hashtagTopOnly" /> Chỉ lấy bài nổi bật (Top Posts)</label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode: TikTok Profile -->
+          <div class="mode-section" data-section="tiktok_profile">
+            <label class="field-label" for="tiktokProfileTargets">Username hoặc link kênh TikTok (mỗi dòng 1 kênh)</label>
+            <textarea id="tiktokProfileTargets" rows="3" placeholder="Ví dụ:&#10;tiktok&#10;https://www.tiktok.com/@username"></textarea>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="tiktokMaxPosts">Số bài tối đa mỗi kênh (0 = tất cả)</label>
+                <input id="tiktokMaxPosts" type="number" min="0" value="20" />
+              </div>
+              <div class="field align-end">
+                <label class="checkbox"><input type="checkbox" id="tiktokOnlySlideshows" /> Chỉ lấy bài Photo Slideshow (nhiều ảnh)</label>
+              </div>
+            </div>
+
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="tiktokProfileCover" checked /> Tải ảnh bìa (Cover) của bài Video</label>
+            </div>
+            <p class="hint">Tự động tải toàn bộ ảnh gốc của các bài Photo Slideshow trên kênh TikTok. Bật "Tải kèm Video" bên dưới nếu muốn lấy thêm video không logo (no-watermark).</p>
+          </div>
+
+          <!-- Mode: TikTok Posts -->
+          <div class="mode-section" data-section="tiktok_posts">
+            <label class="field-label" for="tiktokPostTargets">Danh sách link TikTok Photo / Video (hỗ trợ cả link rút gọn vt.tiktok.com, vm.tiktok.com)</label>
+            <textarea id="tiktokPostTargets" rows="5" placeholder="Ví dụ:&#10;https://www.tiktok.com/@user/photo/73xxxxxxxxxxxxxxx&#10;https://vt.tiktok.com/ZSYxxxxxx/"></textarea>
+
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="tiktokPostCover" checked /> Tải ảnh bìa (Cover) nếu là bài Video</label>
+            </div>
+            <p class="hint">Không cần đăng nhập cookie cho các bài TikTok công khai. Tự động tải full bộ ảnh nếu là bài dạng Photo Mode.</p>
+          </div>
+
+          <!-- Common Options -->
+          <div class="divider"></div>
+          <div class="common-options">
+            <div class="checkbox-row">
+              <label class="checkbox"><input type="checkbox" id="optDownloadVideos" /> Tải kèm Video (.mp4)</label>
+              <label class="checkbox"><input type="checkbox" id="optDownloadCaptions" /> Lưu nội dung Caption (.txt)</label>
+              <label class="checkbox"><input type="checkbox" id="optSaveMetadata" /> Lưu Metadata (.json)</label>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="optLibGender">Giới tính (chia vào thư viện ảnh)</label>
+                <select id="optLibGender">
+                  <option value="">— Không chia —</option>
+                  <option value="nam">Nam</option>
+                  <option value="nữ">Nữ</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="optLibTopic">Chủ đề</label>
+                <select id="optLibTopic">
+                  <option value="">— Không chia —</option>
+                  <option value="tết">Tết</option>
+                  <option value="áo dài">Áo dài</option>
+                  <option value="phong cảnh">Phong cảnh</option>
+                  <option value="địa điểm">Địa điểm</option>
+                  <option value="khác">Khác</option>
+                </select>
+              </div>
+            </div>
+            <p class="hint">Chọn cả giới tính và chủ đề: ảnh tải xong sẽ tự copy vào <b>thư viện ảnh/ảnh gốc</b>, bản nén vào <b>ảnh nén</b>.</p>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="optDelayMin">Nghỉ tối thiểu giữa các bài (giây)</label>
+                <input id="optDelayMin" type="number" step="0.5" min="0" value="1.5" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="optDelayMax">Nghỉ tối đa giữa các bài (giây)</label>
+                <input id="optDelayMax" type="number" step="0.5" min="0" value="3.5" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" id="btnStartDownload" class="btn btn-primary">Bắt đầu tải</button>
+            <button type="button" id="btnCancelJob" class="btn btn-danger" disabled>Dừng tác vụ</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Right Column: Live Progress & Logs -->
+      <section class="card status-panel">
+        <div class="panel-header">
+          <h2>Tiến độ & Nhật ký</h2>
+          <span id="jobStatusPill" class="pill pill-idle">Sẵn sàng</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Đã xử lý</span>
+            <strong id="statProcessed">0 / 0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Tệp tải mới</span>
+            <strong id="statDownloaded">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Bỏ qua</span>
+            <strong id="statSkipped">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Lỗi</span>
+            <strong id="statErrors">0</strong>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" id="btnUndoLibrary" class="btn btn-danger" hidden>Hoàn tác chia thư viện</button>
+        </div>
+
+        <div id="logBox" class="log-box">
+          <div class="log-empty">Chưa có tác vụ nào đang chạy. Chọn nguồn bên trái và nhấn "Bắt đầu tải".</div>
+        </div>
+
+        <div class="recent-jobs">
+          <div class="sub-header">Lịch sử phiên chạy gần đây</div>
+          <div id="jobHistoryList" class="job-history-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Gallery Section -->
+    <section class="card gallery-panel">
+      <div class="panel-header gallery-header">
+        <div>
+          <h2>Thư viện ảnh đã tải</h2>
+          <p class="subtitle" id="downloadsPathLabel">Đang tải danh sách...</p>
+        </div>
+        <div class="gallery-controls">
+          <select id="galleryFolderSelect" class="select">
+            <option value="">Tất cả thư mục</option>
+          </select>
+          <button id="btnDownloadZip" class="btn btn-secondary">Tải file ZIP</button>
+          <button id="btnRefreshGallery" class="btn btn-ghost">Làm mới</button>
+        </div>
+      </div>
+
+      <div id="galleryGrid" class="gallery-grid">
+        <div class="gallery-empty">Chưa có ảnh nào trong thư mục tải xuống.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Cookie Session Modal -->
+  <div id="sessionModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Cài đặt Cookie đăng nhập Instagram</h3>
+        <button id="btnCloseSessionModal" class="icon-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">
+          Sử dụng Cookie từ trình duyệt đã đăng nhập giúp <b>không cần nhập mật khẩu</b>, tránh checkpoint và tải được <b>Stories, Highlights, Hashtag, tài khoản riêng tư đã follow</b>.
+        </p>
+        <div class="guide-box">
+          <b>Cách lấy Cookie nhanh (Chrome / Edge):</b>
+          <ol>
+            <li>Mở <code>instagram.com</code> và đăng nhập tài khoản của bạn.</li>
+            <li>Nhấn <b>F12</b> → chọn tab <b>Application</b> → <b>Cookies</b> → <code>https://www.instagram.com</code>.</li>
+            <li>Copy giá trị của <code>sessionid</code> (hoặc dùng extension <b>Cookie-Editor</b> nhấn Export JSON rồi dán toàn bộ vào ô dưới).</li>
+          </ol>
+        </div>
+
+        <label class="field-label" for="cookieInput">Dán Cookie (JSON, chuỗi <code>sessionid=...; csrftoken=...</code>, hoặc chỉ giá trị <code>sessionid</code>)</label>
+        <textarea id="cookieInput" rows="5" placeholder='Ví dụ: sessionid=12345678%3A...; csrftoken=...; ds_user_id=...'></textarea>
+
+        <div id="sessionModalStatus" class="alert hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnDeleteSession" class="btn btn-danger-ghost">Xóa Cookie</button>
+        <div class="modal-footer-right">
+          <button id="btnVerifySession" class="btn btn-secondary">Kiểm tra phiên hiện tại</button>
+          <button id="btnSaveSession" class="btn btn-primary">Lưu & Xác thực</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightboxModal" class="modal hidden" role="dialog">
+    <div class="modal-backdrop"></div>
+    <div class="lightbox-content">
+      <button id="btnCloseLightbox" class="lightbox-close">&times;</button>
+      <div id="lightboxMedia"></div>
+      <div class="lightbox-caption">
+        <span id="lightboxName"></span>
+        <a id="lightboxDownloadLink" class="btn btn-secondary btn-sm" download>Tải tệp</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
