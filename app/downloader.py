@@ -38,6 +38,7 @@ DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov"}
 MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS
+MAX_PINNED_POSTS = 3  # Instagram cho ghim tối đa 3 bài lên đầu profile
 
 SHORTCODE_REGEX = re.compile(
     r"(?:https?://)?(?:www\.)?instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)",
@@ -300,8 +301,9 @@ class JobManager:
                 else:
                     job.status = "completed"
                     job.add_log(
-                        f"Hoàn tất! Tổng cộng tải mới {len(job.downloaded_files)} tệp, bỏ qua {job.skipped_items} mục.",
-                        "success",
+                        f"Hoàn tất! Tổng cộng tải mới {len(job.downloaded_files)} tệp, bỏ qua {job.skipped_items} mục, "
+                        f"{len(job.errors)} lỗi.",
+                        "warning" if job.errors else "success",
                     )
             except Exception as exc:
                 msg = f"Lỗi hệ thống {'(trình duyệt)' if use_browser else 'TikTok'}: {exc}"
@@ -464,6 +466,7 @@ class JobManager:
                 )
 
             count = 0
+            old_streak = 0
             try:
                 posts_iter = profile.get_posts()
                 for post in posts_iter:
@@ -477,8 +480,13 @@ class JobManager:
                         job.skipped_items += 1
                         continue
                     if date_from and post_date < date_from:
-                        job.add_log(f"Đã chạm mốc ngày {date_from.strftime('%Y-%m-%d')}, dừng quét @{username}.")
-                        break
+                        # Bài ghim cũ nằm đầu danh sách, nên chỉ dừng khi gặp nhiều bài cũ liên tiếp.
+                        old_streak += 1
+                        if old_streak > MAX_PINNED_POSTS:
+                            job.add_log(f"Đã chạm mốc ngày {date_from.strftime('%Y-%m-%d')}, dừng quét @{username}.")
+                            break
+                        continue
+                    old_streak = 0
 
                     if only_images and post.is_video and post.typename != "GraphSidecar":
                         job.skipped_items += 1
@@ -772,6 +780,12 @@ class JobManager:
                 job.errors.append(msg)
                 job.add_log(msg, "error")
 
+    def _browser_log(self, job: DownloadJob, message: str, level: str = "info") -> None:
+        """Log từ browser_ig: mức 'error' được tính vào ô Lỗi của tác vụ."""
+        if level == "error":
+            job.errors.append(message)
+        job.add_log(message, level)
+
     def _run_ig_browser_posts(self, job: DownloadJob) -> None:
         """Tải link bài viết Instagram qua Chrome thật (xem app/browser_ig.py)."""
         from app.browser_ig import download_posts_with_browser
@@ -805,13 +819,19 @@ class JobManager:
             if not saved:
                 job.skipped_items += 1
 
+        def on_fail() -> None:
+            job.processed_items += 1
+
         download_posts_with_browser(
             shortcodes=shortcodes,
             target_for=target_for,
             include_video=bool(job.options.get("download_videos", False)),
-            log=job.add_log,
+            save_caption=bool(job.options.get("download_captions", False)),
+            save_metadata=bool(job.options.get("save_metadata", False)),
+            log=lambda message, level="info": self._browser_log(job, message, level),
             cancelled=job.cancel_event.is_set,
             on_files=on_files,
+            on_fail=on_fail,
             delay=lambda: self._sleep_delay(job),
             headless=not bool(job.options.get("browser_visible", False)),
         )
@@ -853,7 +873,10 @@ class JobManager:
             date_to=self._parse_date(job.options.get("date_to")),
             include_video=bool(job.options.get("download_videos", False)),
             include_avatar=bool(job.options.get("include_avatar", False)),
-            log=job.add_log,
+            save_caption=bool(job.options.get("download_captions", False)),
+            save_metadata=bool(job.options.get("save_metadata", False)),
+            max_pinned=MAX_PINNED_POSTS,
+            log=lambda message, level="info": self._browser_log(job, message, level),
             cancelled=job.cancel_event.is_set,
             add_total=add_total,
             on_post=on_post,

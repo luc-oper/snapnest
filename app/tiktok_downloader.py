@@ -75,10 +75,16 @@ def download_binary_file(
     if final_path.exists() and final_path.stat().st_size > 0:
         return None  # Already downloaded
     final_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(final_path, "wb") as f:
-        for chunk in resp.iter_content(chunk_size=65536):
-            if chunk:
-                f.write(chunk)
+    # Ghi vào file tạm rồi mới đổi tên, để đứt mạng không để lại file dở bị coi là "đã tải".
+    part_path = final_path.with_name(final_path.name + ".part")
+    try:
+        with open(part_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if chunk:
+                    f.write(chunk)
+        part_path.replace(final_path)
+    finally:
+        part_path.unlink(missing_ok=True)
     return final_path
 
 

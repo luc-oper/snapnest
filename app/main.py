@@ -4,10 +4,11 @@ import shutil
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -34,12 +35,18 @@ DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="SocialGrab — Instagram & TikTok Media Downloader", version="1.1.0")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Không bật CORS: giao diện chạy cùng origin. Chặn thêm host lạ (DNS rebinding) và lệnh ghi từ trang web khác.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.middleware("http")
+async def block_cross_origin_writes(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and origin:
+        if urlparse(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Yêu cầu từ trang web khác bị chặn."}, status_code=403)
+    return await call_next(request)
+
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/media", StaticFiles(directory=str(DOWNLOADS_DIR)), name="media")
@@ -266,10 +273,13 @@ def api_download_zip(subpath: str = Query("")) -> StreamingResponse:
     buffer.seek(0)
 
     zip_name = (target.name if subpath else "instagram_downloads") + ".zip"
+    # Header HTTP chỉ nhận latin-1: tên có dấu phải gửi qua filename* (RFC 5987).
+    ascii_name = zip_name.encode("ascii", "replace").decode().replace('"', "_")
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(zip_name)}"
     return StreamingResponse(
         buffer,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 

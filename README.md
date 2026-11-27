@@ -20,6 +20,12 @@
 - Theo dõi tiến độ và nhật ký (log) realtime, có nút dừng tác vụ an toàn.
 - Thư viện xem trực tiếp ảnh/video đã tải, hỗ trợ mở nhanh thư mục trên Windows hoặc tải về dưới dạng file `.zip`.
 
+### Chế độ trình duyệt Chrome (Instagram)
+Ở tab **IG Profile** và **IG Link Bài viết**, tùy chọn "Dùng trình duyệt Chrome thật" (bật sẵn) tải qua Google Chrome đã cài trên máy, dùng cookie đã lưu, ít bị Instagram chặn hơn.
+
+### Thư viện ảnh
+Chọn cả **Giới tính** và **Chủ đề** khi tải: ảnh được copy vào `thư viện ảnh/ảnh gốc/<giới tính>/<chủ đề>/`, bản nén vào `thư viện ảnh/ảnh nén/...`. Nút **Hoàn tác chia thư viện** xóa các tệp của lần tải đó khỏi thư viện (không đụng `downloads/`).
+
 ## Cách chạy
 
 1. Nhấp đúp vào file `run.bat` trong thư mục dự án.

@@ -120,19 +120,47 @@ def open_instagram(headless: bool = True) -> Iterator[Tuple[Any, requests.Sessio
             ctx.close()
 
 
+def _write_file(dest: Path, data: bytes) -> None:
+    """Ghi qua file tạm để không bao giờ để lại file dở."""
+    part = dest.with_name(dest.name + ".part")
+    try:
+        part.write_bytes(data)
+        part.replace(dest)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def _save_media(
-    session: requests.Session, item: Dict[str, Any], code: str, target_dir: Path, include_video: bool
+    session: requests.Session,
+    item: Dict[str, Any],
+    code: str,
+    target_dir: Path,
+    include_video: bool,
+    log: Callable[[str, str], None],
+    save_caption: bool = False,
+    save_metadata: bool = False,
 ) -> List[Path]:
     target_dir.mkdir(parents=True, exist_ok=True)
     saved: List[Path] = []
-    for idx, (kind, url) in enumerate(extract_media(item, include_video), start=1):
+    media = extract_media(item, include_video)
+    for idx, (kind, url) in enumerate(media, start=1):
         dest = target_dir / f"{code}_{idx:02d}{_ext_from_url(url, '.mp4' if kind == 'video' else '.jpg')}"
         if dest.exists() and dest.stat().st_size > 0:
             continue
-        r = session.get(url, timeout=60)
-        r.raise_for_status()
-        dest.write_bytes(r.content)
+        try:
+            r = session.get(url, timeout=60)
+            r.raise_for_status()
+            _write_file(dest, r.content)
+        except Exception as exc:
+            log(f"Lỗi tải tệp {dest.name}: {exc}", "error")
+            continue
         saved.append(dest)
+    if media:  # bài bị bỏ qua hoàn toàn (chỉ có video) thì không lưu caption/metadata
+        caption = ((item.get("caption") or {}).get("text") or "").strip()
+        if save_caption and caption:
+            _write_file(target_dir / f"{code}.txt", caption.encode("utf-8"))
+        if save_metadata:
+            _write_file(target_dir / f"{code}.json", json.dumps(item, ensure_ascii=False, indent=2).encode("utf-8"))
     return saved
 
 
@@ -140,9 +168,12 @@ def download_posts_with_browser(
     shortcodes: List[str],
     target_for: Callable[[str, str], Path],
     include_video: bool,
+    save_caption: bool,
+    save_metadata: bool,
     log: Callable[[str, str], None],
     cancelled: Callable[[], bool],
     on_files: Callable[[Path, List[Path]], None],
+    on_fail: Callable[[], None],
     delay: Callable[[], None],
     headless: bool = True,
 ) -> None:
@@ -153,27 +184,25 @@ def download_posts_with_browser(
             log(f"[Trình duyệt] Đang mở bài {sc}...", "info")
             try:
                 media_id = shortcode_to_media_id(sc)
-            except ValueError:
-                log(f"Shortcode không hợp lệ: {sc}", "error")
-                continue
-            status, text = _api(page, f"/api/v1/media/{media_id}/info/")
-            if status != 200:
-                log(f"Instagram trả HTTP {status} cho bài {sc}: {re.sub(r'\s+', ' ', text)[:120]}", "error")
-                continue
-            try:
-                items = json.loads(text).get("items") or []
-            except ValueError:
-                log(f"Phản hồi bài {sc} không phải JSON (có thể bị chặn).", "error")
-                continue
-            if not items:
-                log(f"Bài {sc} không có dữ liệu (đã xóa hoặc riêng tư).", "warning")
-                continue
-            item = items[0]
-            owner = (item.get("user") or {}).get("username") or "unknown"
-            target_dir = target_for(owner, sc)
-            saved = _save_media(session, item, sc, target_dir, include_video)
-            on_files(target_dir, saved)
-            log(f"[Trình duyệt] {sc} (@{owner}): +{len(saved)} tệp.", "success" if saved else "info")
+                status, text = _api(page, f"/api/v1/media/{media_id}/info/")
+                if status != 200:
+                    snippet = re.sub(r"\s+", " ", text)[:120]
+                    raise RuntimeError(f"Instagram trả HTTP {status}: {snippet}")
+                try:
+                    items = json.loads(text).get("items") or []
+                except ValueError:
+                    raise RuntimeError("phản hồi không phải JSON (có thể bị chặn).")
+                if not items:
+                    raise RuntimeError("không có dữ liệu (đã xóa hoặc riêng tư).")
+                item = items[0]
+                owner = (item.get("user") or {}).get("username") or "unknown"
+                target_dir = target_for(owner, sc)
+                saved = _save_media(session, item, sc, target_dir, include_video, log, save_caption, save_metadata)
+                on_files(target_dir, saved)
+                log(f"[Trình duyệt] {sc} (@{owner}): +{len(saved)} tệp.", "success" if saved else "info")
+            except Exception as exc:
+                log(f"Lỗi tải bài {sc}: {exc}", "error")
+                on_fail()
             delay()
 
 
@@ -195,6 +224,9 @@ def download_profiles_with_browser(
     date_to: Optional[datetime],
     include_video: bool,
     include_avatar: bool,
+    save_caption: bool,
+    save_metadata: bool,
+    max_pinned: int,
     log: Callable[[str, str], None],
     cancelled: Callable[[], bool],
     add_total: Callable[[int], None],
@@ -225,9 +257,9 @@ def download_profiles_with_browser(
                             r = session.get(og, timeout=60)
                             r.raise_for_status()
                             out_dir.mkdir(parents=True, exist_ok=True)
-                            dest = out_dir / f"avatar{_ext_from_url(og, '.jpg')}"
+                            dest = out_dir / f"avatar_{out_dir.name}{_ext_from_url(og, '.jpg')}"
                             if not dest.exists():
-                                dest.write_bytes(r.content)
+                                _write_file(dest, r.content)
                                 on_post(out_dir, [dest])
                                 log(f"Đã tải ảnh đại diện @{username}.", "success")
                     except Exception as exc:
@@ -238,6 +270,7 @@ def download_profiles_with_browser(
                 count = 0
                 read_upto = 0
                 empty_rounds = 0
+                old_streak = 0
                 stop = False
                 first = True
                 while not cancelled() and not stop:
@@ -270,12 +303,19 @@ def download_profiles_with_browser(
                         if date_to and taken > date_to.replace(hour=23, minute=59, second=59):
                             continue
                         if date_from and taken < date_from:
-                            log(f"Đã chạm mốc ngày {date_from:%Y-%m-%d}, dừng quét @{username}.", "info")
-                            stop = True
-                            break
+                            # Bài ghim cũ nằm đầu trang, nên chỉ dừng khi gặp nhiều bài cũ liên tiếp.
+                            old_streak += 1
+                            if old_streak > max_pinned:
+                                log(f"Đã chạm mốc ngày {date_from:%Y-%m-%d}, dừng quét @{username}.", "info")
+                                stop = True
+                                break
+                            continue
+                        old_streak = 0
                         count += 1
                         try:
-                            saved = _save_media(session, item, code, out_dir, include_video)
+                            saved = _save_media(
+                                session, item, code, out_dir, include_video, log, save_caption, save_metadata
+                            )
                         except Exception as exc:
                             log(f"Lỗi tải bài {code}: {exc}", "error")
                             saved = []

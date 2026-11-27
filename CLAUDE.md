@@ -10,7 +10,7 @@ Hướng dẫn cho Claude Code khi làm việc với repo này.
 
 - `run.bat`: tạo `.venv` + cài `requirements.txt` nếu chưa có, mở trình duyệt, chạy `uvicorn app.main:app --host 127.0.0.1 --port 8000`.
 - Thủ công: `.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload`
-- Không có test, linter hay build. Không phải git repo.
+- Không có test, linter hay build. Git repo, remote `origin` là `github.com/luc-oper/snapnest`.
 
 ## Cấu trúc
 
@@ -44,7 +44,7 @@ Option chung (app.js gửi cho mọi mode): `download_videos`, `download_caption
 
 | Mode | Option riêng | Output | Hành vi đáng chú ý |
 |---|---|---|---|
-| `profile` | `max_posts` (0 = tất cả), `date_from`/`date_to` (`YYYY-MM-DD`), `include_avatar` | `profiles/<user>` | Duyệt `profile.get_posts()` (mới → cũ). Bài sau `date_to` bị bỏ qua, gặp bài trước `date_from` thì **dừng hẳn**. Khi chỉ tải ảnh, video đơn bị skip nhưng vẫn tính vào `max_posts`; Sidecar (carousel) vẫn được tải. Profile private mà chưa follow → báo lỗi và qua target kế. |
+| `profile` | `max_posts` (0 = tất cả), `date_from`/`date_to` (`YYYY-MM-DD`), `include_avatar` | `profiles/<user>` | Duyệt `profile.get_posts()` (mới → cũ). Bài sau `date_to` bị bỏ qua, bài trước `date_from` bị bỏ qua, gặp hơn `MAX_PINNED_POSTS` (3) bài cũ liên tiếp thì **dừng hẳn** (bài ghim cũ nằm đầu danh sách; chế độ trình duyệt cũng vậy). Khi chỉ tải ảnh, video đơn bị skip nhưng vẫn tính vào `max_posts`; Sidecar (carousel) vẫn được tải. Profile private mà chưa follow → báo lỗi và qua target kế. |
 | `posts` | — | `posts/<owner>_<shortcode>` | `extract_shortcode` nhận link `/p/ /reel/ /reels/ /tv/` hoặc shortcode trần. `total_items` = số link hợp lệ. |
 | `stories` | `fetch_stories`, `fetch_highlights`, `fetch_reels`, `max_reels` | `stories/<user>`, `highlights/<user>/<title>`, `reels/<user>` | Stories/Highlights **bắt buộc có cookie** (ném `LoginRequiredException` nếu không). Reels được lấy bằng cách quét `profile.get_posts()` rồi lọc `is_video`, tự bật `download_videos` + thumbnail tạm thời (khôi phục trong `finally`). `total_items` tăng dần khi gặp item. |
 | `hashtag` | `max_posts`, `top_posts` | `hashtags/<tag>` | `get_top_posts()` hoặc `get_posts()`. `max_posts = 0` = tất cả (không cộng `total_items`). IG thường đòi cookie. |
@@ -107,5 +107,6 @@ thư viện ảnh/{ảnh gốc | ảnh nén}/{nam | nữ}/{tết | áo dài | ph
 - `downloader.py` và `tiktok_downloader.py` đều có hàm `sanitize_*` riêng (trùng lặp).
 - Giao diện: theme **sáng**, toàn bộ màu khai báo ở biến CSS trong `:root` của `static/styles.css` (không còn màu cứng kiểu tối). Gallery `.gallery-grid` có `max-height: 520px` + `overflow-y: auto` nên thêm nhiều ảnh chỉ làm khung cuộn, không kéo dài trang. Ô `<select>` dùng chung style với `.select`.
 - "thư viện ảnh" **không** được phục vụ qua `/media` và không hiện trong gallery của UI (gallery chỉ quét `downloads/`).
-- CORS đang mở `*` (app chỉ bind 127.0.0.1) — không expose ra mạng ngoài.
+- Không bật CORS. `main.py` chỉ nhận Host `127.0.0.1`/`localhost` và chặn lệnh ghi có `Origin` khác; không expose ra mạng ngoài.
+- Tải tệp phải ghi qua file `.part` rồi đổi tên (tránh file dở bị coi là đã tải).
 - `.venv/` và `__pycache__/` không phải source; bỏ qua khi tìm kiếm.
