@@ -240,6 +240,41 @@
       </section>
     </main>
 
+    <!-- Followed channels -->
+    <section class="card channels-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Kênh theo dõi</h2>
+          <p class="subtitle">Gắn sẵn nam/nữ và chủ đề cho từng kênh TikTok. Mỗi lần quét chỉ lấy bài ảnh và tự chia vào thư viện ảnh.</p>
+        </div>
+      </div>
+
+      <form id="channelForm" class="channel-form">
+        <div class="field">
+          <label class="field-label" for="chUsername">Kênh TikTok</label>
+          <input id="chUsername" type="text" placeholder="@username hoặc link kênh" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="chGender">Giới tính</label>
+          <select id="chGender" class="select"></select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="chTopic">Chủ đề</label>
+          <select id="chTopic" class="select"></select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="chMaxPosts">Số bài/lần (0 = tất cả)</label>
+          <input id="chMaxPosts" type="number" min="0" value="20" />
+        </div>
+        <button type="submit" class="btn btn-primary">Thêm kênh</button>
+      </form>
+      <div id="channelAlert" class="alert hidden"></div>
+
+      <div id="channelList" class="channel-list">
+        <div class="gallery-empty">Chưa có kênh nào được theo dõi.</div>
+      </div>
+    </section>
+
     <!-- Gallery Section -->
     <section class="card gallery-panel">
       <div class="panel-header gallery-header">

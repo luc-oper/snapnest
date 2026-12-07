@@ -249,6 +249,7 @@ function startPollingJob(jobId) {
         $("#btnCancelJob").disabled = true;
         fetchJobHistory();
         fetchGallery();
+        fetchChannels();
       }
     } catch (err) {
       console.error(err);
@@ -456,7 +457,156 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+// Kênh theo dõi
+$("#chGender").innerHTML = $("#optLibGender").innerHTML;
+$("#chTopic").innerHTML = $("#optLibTopic").innerHTML;
+
+function showChannelAlert(message, isOk) {
+  const el = $("#channelAlert");
+  el.textContent = message;
+  el.className = `alert ${isOk ? "alert-ok" : "alert-err"}`;
+}
+
+async function fetchChannels() {
+  try {
+    const res = await fetch("/api/channels");
+    const channels = await res.json();
+    const list = $("#channelList");
+    if (!channels.length) {
+      list.innerHTML = `<div class="gallery-empty">Chưa có kênh nào được theo dõi.</div>`;
+      return;
+    }
+    list.innerHTML = channels
+      .map((c) => {
+        const label = c.gender && c.topic ? `${c.gender} / ${c.topic}` : "không chia thư viện";
+        const scanned = c.last_scan_at ? `quét lần cuối ${c.last_scan_at}` : "chưa quét";
+        const limit = c.max_posts > 0 ? `${c.max_posts} bài/lần` : "tất cả bài";
+        let badge = `<span class="channel-badge">Chưa chấm điểm</span>`;
+        if (c.score_status === "running") {
+          badge = `<span class="channel-badge">Đang chấm điểm...</span>`;
+        } else if (c.score_status === "error") {
+          badge = `<span class="channel-badge channel-badge-bad" title="${escapeHtml(c.score_error || "")}">Chấm điểm lỗi</span>`;
+        } else if (c.score_status === "done") {
+          const pct = Math.round((c.score_ratio || 0) * 100);
+          badge = c.score_ok
+            ? `<span class="channel-badge channel-badge-ok">Ảnh ${pct}% (${c.score_photos}/${c.score_checked})</span>`
+            : `<span class="channel-badge channel-badge-bad" title="Kênh chủ yếu đăng video, nên bỏ">Ảnh ${pct}% (${c.score_photos}/${c.score_checked}) · nên bỏ</span>`;
+        }
+        return `
+          <div class="channel-item">
+            <div>
+              <div class="channel-name">@${escapeHtml(c.username)} ${badge}</div>
+              <div class="channel-meta">${escapeHtml(label)} · ${limit} · ${scanned}</div>
+            </div>
+            <div class="channel-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-score="${escapeHtml(c.username)}"${c.score_status === "running" ? " disabled" : ""}>Chấm điểm</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-scan="${escapeHtml(c.username)}">Quét</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" data-remove="${escapeHtml(c.username)}">Xóa</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+$("#channelForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    username: $("#chUsername").value.trim(),
+    gender: $("#chGender").value,
+    topic: $("#chTopic").value,
+    max_posts: parseInt($("#chMaxPosts").value || "20", 10),
+  };
+  if (!body.username) {
+    showChannelAlert("Hãy nhập tên kênh hoặc link kênh TikTok.", false);
+    return;
+  }
+  if (!!body.gender !== !!body.topic) {
+    showChannelAlert("Hãy chọn đủ cả giới tính và chủ đề (hoặc để cả hai là 'Không chia').", false);
+    return;
+  }
+  try {
+    const res = await fetch("/api/channels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showChannelAlert(data.detail || "Không thêm được kênh.", false);
+      return;
+    }
+    showChannelAlert(`Đã thêm @${data.username}, đang chấm điểm tỉ lệ bài ảnh...`, true);
+    $("#chUsername").value = "";
+    fetchChannels();
+    startChannelScorePolling();
+  } catch (err) {
+    showChannelAlert("Không thể kết nối server: " + err.message, false);
+  }
+});
+
+$("#channelList").addEventListener("click", async (e) => {
+  const scanBtn = e.target.closest("[data-scan]");
+  const removeBtn = e.target.closest("[data-remove]");
+  const scoreBtn = e.target.closest("[data-score]");
+  if (scoreBtn) {
+    const res = await fetch(`/api/channels/${encodeURIComponent(scoreBtn.dataset.score)}/score`, { method: "POST" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showChannelAlert(data.detail || "Không chấm điểm được kênh.", false);
+    } else {
+      showChannelAlert("Đang chấm điểm kênh (khoảng 30–60 giây)...", true);
+    }
+    fetchChannels();
+    startChannelScorePolling();
+  } else if (scanBtn) {
+    const name = scanBtn.dataset.scan;
+    scanBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(name)}/scan`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        showChannelAlert(data.detail || "Không quét được kênh.", false);
+        return;
+      }
+      showChannelAlert(`Đang quét @${name}, xem tiến độ ở khung "Tiến độ & Nhật ký".`, true);
+      state.activeJobId = data.id;
+      renderJob(data);
+      startPollingJob(data.id);
+      fetchJobHistory();
+      fetchChannels();
+      $(".status-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (err) {
+      showChannelAlert("Lỗi kết nối server: " + err.message, false);
+    } finally {
+      scanBtn.disabled = false;
+    }
+  } else if (removeBtn) {
+    const name = removeBtn.dataset.remove;
+    if (!confirm(`Bỏ theo dõi @${name}? Ảnh đã tải không bị xóa.`)) return;
+    await fetch(`/api/channels/${encodeURIComponent(name)}`, { method: "DELETE" });
+    fetchChannels();
+  }
+});
+
+let channelScoreTimer = null;
+function startChannelScorePolling() {
+  if (channelScoreTimer) return;
+  channelScoreTimer = setInterval(async () => {
+    await fetchChannels();
+    if (!$("#channelList").textContent.includes("Đang chấm điểm")) {
+      clearInterval(channelScoreTimer);
+      channelScoreTimer = null;
+    }
+  }, 3000);
+}
+
 // Init
+fetchChannels().then(() => {
+  if ($("#channelList").textContent.includes("Đang chấm điểm")) startChannelScorePolling();
+});
 fetchSession();
 fetchJobHistory();
 fetchGallery();

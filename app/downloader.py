@@ -29,6 +29,7 @@ from app.tiktok_downloader import (
     fetch_tiktok_post_info,
     fetch_tiktok_user_posts_page,
     is_tiktok_url,
+    list_user_post_urls,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -893,6 +894,42 @@ class JobManager:
         save_metadata = bool(job.options.get("save_metadata", False))
 
         session = requests.Session()
+
+        def handle(item: Dict[str, Any], target_dir: Path) -> None:
+            images = item.get("images") or []
+            is_slideshow = isinstance(images, list) and len(images) > 0
+            job.processed_items += 1
+
+            if only_slideshows and not is_slideshow:
+                job.skipped_items += 1
+                return
+
+            before = snapshot_media_files(target_dir)
+            try:
+                download_tiktok_item(
+                    session=session,
+                    item=item,
+                    target_dir=target_dir,
+                    download_videos=download_videos,
+                    download_cover=download_cover,
+                    download_captions=download_captions,
+                    save_metadata=save_metadata,
+                    on_log=job.add_log,
+                )
+                added = self._record_new_files(job, target_dir, before)
+                if added == 0:
+                    job.skipped_items += 1
+                    job.add_log(
+                        f"[TikTok {item.get('video_id') or item.get('id') or '?'}] Không có tệp mới (đã tải trước đó hoặc tắt tải video/ảnh bìa).",
+                        "info",
+                    )
+            except Exception as exc:
+                vid = item.get("video_id") or item.get("id") or "?"
+                job.errors.append(f"TikTok {vid}: {exc}")
+                job.add_log(f"Lỗi tải TikTok {vid}: {exc}", "error")
+
+            self._sleep_delay(job)
+
         for raw_target in job.targets:
             if job.cancel_event.is_set():
                 return
@@ -919,9 +956,13 @@ class JobManager:
                         session, username, cursor=cursor, count=batch_size
                     )
                 except Exception as exc:
-                    msg = f"Lỗi khi lấy bài đăng TikTok @{username}: {exc}"
-                    job.errors.append(msg)
-                    job.add_log(msg, "error")
+                    if fetched == 0:
+                        job.add_log(f"{exc} Đang thử lấy danh sách bằng cách dự phòng (yt-dlp)...", "warning")
+                        self._tiktok_profile_fallback(job, session, username, max_posts, target_dir, handle)
+                    else:
+                        msg = f"Lỗi khi lấy bài đăng TikTok @{username}: {exc}"
+                        job.errors.append(msg)
+                        job.add_log(msg, "error")
                     break
 
                 if not posts:
@@ -935,44 +976,39 @@ class JobManager:
                     if max_posts > 0 and fetched >= max_posts:
                         break
 
-                    images = item.get("images") or []
-                    is_slideshow = isinstance(images, list) and len(images) > 0
                     fetched += 1
-                    job.processed_items += 1
-
-                    if only_slideshows and not is_slideshow:
-                        job.skipped_items += 1
-                        continue
-
-                    before = snapshot_media_files(target_dir)
-                    try:
-                        download_tiktok_item(
-                            session=session,
-                            item=item,
-                            target_dir=target_dir,
-                            download_videos=download_videos,
-                            download_cover=download_cover,
-                            download_captions=download_captions,
-                            save_metadata=save_metadata,
-                            on_log=job.add_log,
-                        )
-                        added = self._record_new_files(job, target_dir, before)
-                        if added == 0:
-                            job.skipped_items += 1
-                            job.add_log(
-                                f"[TikTok {item.get('video_id') or item.get('id') or '?'}] Không có tệp mới (đã tải trước đó hoặc tắt tải video/ảnh bìa).",
-                                "info",
-                            )
-                    except Exception as exc:
-                        vid = item.get("video_id") or item.get("id") or "?"
-                        job.errors.append(f"TikTok {vid}: {exc}")
-                        job.add_log(f"Lỗi tải TikTok {vid}: {exc}", "error")
-
-                    self._sleep_delay(job)
+                    handle(item, target_dir)
 
                 if not has_more or not next_cursor or next_cursor == cursor:
                     break
                 cursor = next_cursor
+
+    def _tiktok_profile_fallback(self, job, session, username, max_posts, target_dir, handle) -> None:
+        """Liệt kê bài bằng yt-dlp rồi lấy từng bài qua tikwm (như tab TikTok Link)."""
+        try:
+            urls = list_user_post_urls(username, max_posts)
+        except Exception as exc:
+            msg = f"Không lấy được danh sách bài của @{username}: {exc}"
+            job.errors.append(msg)
+            job.add_log(msg, "error")
+            return
+        job.add_log(f"Tìm thấy {len(urls)} bài của @{username}.")
+        if max_posts == 0:
+            job.total_items += len(urls)
+
+        for url in urls:
+            if job.cancel_event.is_set():
+                return
+            try:
+                item = fetch_tiktok_post_info(session, url)
+            except Exception as exc:
+                msg = f"Lỗi khi lấy bài {url}: {exc}"
+                job.errors.append(msg)
+                job.add_log(msg, "error")
+                job.processed_items += 1
+                self._sleep_delay(job)
+                continue
+            handle(item, target_dir)
 
     def _run_tiktok_posts_mode(self, job: DownloadJob) -> None:
         download_videos = bool(job.options.get("download_videos", False))

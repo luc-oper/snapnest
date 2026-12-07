@@ -34,7 +34,7 @@ downloads/                  Output (tự tạo), phục vụ qua /media
 - **Job**: `POST /api/jobs` với `mode` ∈ `profile|posts|stories|hashtag|tiktok_profile|tiktok_posts`, `targets[]`, `options{}`. `JobManager.create_job` chạy `_run_job` trong `threading.Thread` daemon; trạng thái lưu **in-memory** (mất khi restart). Frontend poll `GET /api/jobs/{id}` để lấy tiến độ/log; hủy qua `cancel_event` (các vòng lặp phải kiểm tra `job.cancel_event.is_set()`).
 - Trạng thái job: `queued → running → completed | cancelled | failed`. Log giữ tối đa 500 dòng.
 - **Instagram**: dùng `instaloader`; auth bằng cookie (không dùng mật khẩu). `authenticate_loader` áp cookie, tự lấy `csrftoken` nếu thiếu, xác minh qua 3 phương án (web_form_data → users/{id}/info → `test_login`). `parse_cookie_input` nhận JSON Cookie-Editor, Netscape, dòng DevTools, header `Cookie:`, hoặc `sessionid` trần; tự suy `ds_user_id` từ sessionid.
-- **TikTok**: không dùng cookie; gọi API bên thứ ba **tikwm.com** (`fetch_tiktok_post_info`, `fetch_tiktok_user_posts_page` phân trang theo cursor). Phụ thuộc dịch vụ ngoài nên dễ hỏng khi API đổi/giới hạn. (`yt-dlp` có trong requirements nhưng code hiện không dùng.)
+- **TikTok**: không dùng cookie; gọi API bên thứ ba **tikwm.com** (`fetch_tiktok_post_info`, `fetch_tiktok_user_posts_page` phân trang theo cursor). Phụ thuộc dịch vụ ngoài nên dễ hỏng khi API đổi/giới hạn. Khi tikwm chặn danh sách kênh (Cloudflare 403), `_tiktok_profile_fallback` dùng `yt-dlp` (`list_user_post_urls`) để liệt kê link bài rồi lấy từng bài qua tikwm.
 - Delay ngẫu nhiên giữa các request: `delay_min`/`delay_max` trong options (mặc định 1.5–3.5s) để tránh rate-limit (HTTP 429 → `TooManyRequestsException`).
 - File mới của job được phát hiện bằng `snapshot_media_files` trước/sau (`_record_new_files`).
 
@@ -63,9 +63,13 @@ Lưu ý hành vi:
 
 ## API (main.py)
 
-`/api/session` (GET/POST/DELETE), `/api/session/verify`, `/api/jobs` (GET/POST), `/api/jobs/{id}`, `/api/jobs/{id}/cancel`, `/api/jobs/{id}/undo-library`, `/api/gallery` (GET/DELETE), `/api/download-zip`, `/api/open-folder`, `/api/health`.
+`/api/channels` (GET/POST), `/api/channels/{username}` (DELETE), `/api/channels/{username}/scan` (POST), `/api/session` (GET/POST/DELETE), `/api/session/verify`, `/api/jobs` (GET/POST), `/api/jobs/{id}`, `/api/jobs/{id}/cancel`, `/api/jobs/{id}/undo-library`, `/api/gallery` (GET/DELETE), `/api/download-zip`, `/api/open-folder`, `/api/health`.
 
 Mọi đường dẫn từ client phải đi qua `_resolve_safe_download_path` (chống path traversal ra ngoài `downloads/`). Giữ nguyên khi thêm endpoint mới. Danh sách category trong `api_gallery` được hardcode — khi thêm mode/thư mục output mới, cập nhật danh sách này.
+
+## Kênh theo dõi (app/channels.py)
+
+Danh sách kênh TikTok lưu ở `data/channels.json` (không commit): mỗi kênh có `username` (viết thường), `gender`/`topic` (nhãn thư viện mặc định, cả hai hoặc để trống), `max_posts`, `note`, `last_scan_at`, `last_job_id`. Ghi file qua `.tmp` rồi đổi tên, có khóa luồng. `POST /api/channels/{username}/scan` tạo job `tiktok_profile` với `only_slideshows=True`, không tải cover/video, kèm nhãn của kênh (nên ảnh tự chia vào thư viện); trả 409 nếu lần quét trước còn chạy. UI: khung "Kênh theo dõi" trong `index.html`, ô chọn nam/nữ và chủ đề được copy từ `#optLibGender`/`#optLibTopic` bằng JS (không có thêm danh sách thứ ba). Đã làm: thêm/xóa/quét thủ công, **chấm điểm kênh** (`start_scoring` chạy luồng nền khi thêm kênh hoặc `POST /api/channels/{u}/score`: yt-dlp liệt kê 20 bài mới nhất, tikwm kiểm tra bài nào có `images`; lưu `score_*` vào channels.json; tỉ lệ < 30% thì UI gắn "nên bỏ" — nhiều kênh đăng video ghép ảnh nên không lấy được ảnh gốc). Chưa làm: tìm kênh theo từ khóa, lịch tự chạy, AI phân loại (đã thử CLIP ở ngoài app, chưa tích hợp).
 
 ## Thư mục output (`downloads/`)
 

@@ -19,6 +19,16 @@ from app.downloader import (
     VIDEO_EXTS,
     job_manager,
 )
+from app.channels import (
+    add_channel,
+    get_channel,
+    list_channels,
+    mark_scanned,
+    normalize_username,
+    remove_channel,
+    start_scoring,
+    is_scoring,
+)
 from app.library import validate_choice
 from app.session_manager import (
     clear_saved_cookies,
@@ -61,6 +71,14 @@ class CreateJobRequest(BaseModel):
     mode: str = Field(..., pattern="^(profile|posts|stories|hashtag|tiktok_profile|tiktok_posts)$")
     targets: List[str] = Field(..., min_length=1)
     options: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ChannelCreateRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=200)
+    gender: str = ""
+    topic: str = ""
+    max_posts: int = Field(20, ge=0, le=1000)
+    note: str = Field("", max_length=200)
 
 
 class OpenFolderRequest(BaseModel):
@@ -176,6 +194,73 @@ def api_undo_library(job_id: str) -> Dict[str, Any]:
     if removed is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ.")
     return {"removed": removed}
+
+
+@app.get("/api/channels")
+def api_list_channels() -> List[Dict[str, Any]]:
+    channels = list_channels()
+    for c in channels:
+        # "running" còn sót trong file sau khi restart server thì không còn luồng nào chạy
+        if c.get("score_status") == "running" and not is_scoring(c["username"]):
+            c["score_status"] = "error"
+            c["score_error"] = "Lần chấm điểm trước bị gián đoạn, hãy chấm lại."
+    return channels
+
+
+@app.post("/api/channels")
+def api_add_channel(payload: ChannelCreateRequest) -> Dict[str, Any]:
+    try:
+        return add_channel(payload.username, payload.gender, payload.topic, payload.max_posts, payload.note)
+    except ValueError as exc:
+        status = 409 if "đã có" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc))
+
+
+def _channel_or_404(username: str) -> Dict[str, Any]:
+    try:
+        name = normalize_username(username)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    channel = get_channel(name)
+    if not channel:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kênh.")
+    return channel
+
+
+@app.delete("/api/channels/{username}")
+def api_remove_channel(username: str) -> Dict[str, Any]:
+    channel = _channel_or_404(username)
+    remove_channel(channel["username"])
+    return {"deleted": True, "username": channel["username"]}
+
+
+@app.post("/api/channels/{username}/score")
+def api_score_channel(username: str) -> Dict[str, Any]:
+    """Chấm điểm kênh (tỉ lệ bài ảnh trong các bài gần nhất), chạy nền."""
+    channel = _channel_or_404(username)
+    if not start_scoring(channel["username"]):
+        raise HTTPException(status_code=409, detail="Kênh này đang được chấm điểm, hãy đợi xong.")
+    return {"started": True, "username": channel["username"]}
+
+
+@app.post("/api/channels/{username}/scan")
+def api_scan_channel(username: str) -> Dict[str, Any]:
+    """Quét kênh: chỉ lấy bài ảnh, tự chia vào thư viện theo nhãn của kênh."""
+    channel = _channel_or_404(username)
+    last = job_manager.get_job(channel.get("last_job_id") or "")
+    if last and last.status in {"queued", "running"}:
+        raise HTTPException(status_code=409, detail="Kênh này đang được quét, hãy đợi xong.")
+    options = {
+        "max_posts": channel["max_posts"],
+        "only_slideshows": True,
+        "download_cover": False,
+        "download_videos": False,
+        "library_gender": channel["gender"],
+        "library_topic": channel["topic"],
+    }
+    job = job_manager.create_job("tiktok_profile", [channel["username"]], options)
+    mark_scanned(channel["username"], job.id)
+    return job.to_dict()
 
 
 @app.get("/api/gallery")

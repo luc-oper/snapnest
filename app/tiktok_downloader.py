@@ -132,6 +132,16 @@ def fetch_tiktok_user_posts_page(
     return videos, has_more, next_cursor
 
 
+def list_user_post_urls(username: str, limit: int = 0) -> List[str]:
+    """Dự phòng khi tikwm chặn danh sách kênh: dùng yt-dlp chỉ để liệt kê link bài (0 = tất cả)."""
+    from yt_dlp import YoutubeDL
+
+    opts = {"extract_flat": True, "quiet": True, "no_warnings": True, "playlistend": limit or None}
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"https://www.tiktok.com/@{username}", download=False)
+    return [e["url"] for e in (info or {}).get("entries") or [] if e.get("url")]
+
+
 def download_tiktok_item(
     session: requests.Session,
     item: Dict[str, Any],
