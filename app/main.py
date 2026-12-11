@@ -1,6 +1,8 @@
 import io
 import os
 import shutil
+import string
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -8,7 +10,7 @@ from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,9 @@ from app.downloader import (
 )
 from app.channels import (
     add_channel,
+    channels_using_collection,
+    channels_using_topic,
+    rename_topic_in_channels,
     get_channel,
     list_channels,
     mark_scanned,
@@ -29,7 +34,10 @@ from app.channels import (
     start_scoring,
     is_scoring,
 )
-from app.library import validate_choice
+from app import library as library_store
+from app.library import rename_topic_folders, topic_folder_conflicts, validate_choice
+from app import topics as topic_store
+from app import collections_store
 from app.session_manager import (
     clear_saved_cookies,
     get_session_summary,
@@ -58,6 +66,14 @@ async def block_cross_origin_writes(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"  # luôn nạp giao diện mới sau khi cập nhật
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/media", StaticFiles(directory=str(DOWNLOADS_DIR)), name="media")
 
@@ -77,12 +93,28 @@ class ChannelCreateRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=200)
     gender: str = ""
     topic: str = ""
+    collection: str = ""
     max_posts: int = Field(20, ge=0, le=1000)
     note: str = Field("", max_length=200)
 
 
+class TopicRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+
+
+class CollectionRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    topics: List[str] = Field(default_factory=list, max_length=collections_store.MAX_TOPICS)
+
+
+class ConceptRequest(BaseModel):
+    outfit: str = Field(..., min_length=1, max_length=80)
+    place: str = Field("", max_length=80)
+
+
 class OpenFolderRequest(BaseModel):
     subpath: Optional[str] = ""
+    library: bool = False  # true: mở thư mục gốc thư viện ảnh thay vì downloads/
 
 
 def _resolve_safe_download_path(subpath: str) -> Path:
@@ -95,8 +127,14 @@ def _resolve_safe_download_path(subpath: str) -> Path:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(str(STATIC_DIR / "index.html"))
+def index() -> HTMLResponse:
+    """Trả index.html kèm ?v=<thời điểm sửa file> cho CSS/JS để trình duyệt không dùng bản cũ trong bộ nhớ đệm."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("styles.css", "app.js"):
+        f = STATIC_DIR / name
+        if f.exists():
+            html = html.replace(f"/static/{name}", f"/static/{name}?v={int(f.stat().st_mtime)}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")
@@ -157,8 +195,14 @@ def api_create_job(payload: CreateJobRequest) -> Dict[str, Any]:
     cleaned_targets = [t for t in cleaned_targets if t]
     if not cleaned_targets:
         raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất một mục tiêu.")
+    opts = payload.options
     try:
-        validate_choice(payload.options.get("library_gender"), payload.options.get("library_topic"))
+        if opts.get("library_collection") or opts.get("library_concept"):
+            collections_store.validate_target(
+                opts.get("library_gender"), opts.get("library_collection"), opts.get("library_concept")
+            )
+        else:
+            validate_choice(opts.get("library_gender"), opts.get("library_topic"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     job = job_manager.create_job(payload.mode, cleaned_targets, payload.options)
@@ -196,6 +240,198 @@ def api_undo_library(job_id: str) -> Dict[str, Any]:
     return {"removed": removed}
 
 
+class LibraryRootRequest(BaseModel):
+    path: str = Field("", max_length=500)
+
+
+def _library_root_info() -> Dict[str, Any]:
+    return {
+        "path": str(library_store.LIBRARY_DIR),
+        "default": str(library_store.DEFAULT_LIBRARY_DIR),
+        "is_default": library_store.LIBRARY_DIR == library_store.DEFAULT_LIBRARY_DIR,
+    }
+
+
+@app.get("/api/library-root")
+def api_get_library_root() -> Dict[str, Any]:
+    return _library_root_info()
+
+
+@app.post("/api/library-root")
+def api_set_library_root(payload: LibraryRootRequest) -> Dict[str, Any]:
+    """Đặt thư mục gốc thư viện ảnh (rỗng = mặc định)."""
+    try:
+        library_store.set_library_root(payload.path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _library_root_info()
+
+
+@app.get("/api/browse-dirs")
+def api_browse_dirs(path: str = Query("")) -> Dict[str, Any]:
+    """Liệt kê thư mục con để chọn thư mục trong giao diện (chỉ thư mục, không hiện file/thư mục ẩn).
+
+    path rỗng → danh sách ổ đĩa. Server chỉ nhận Host 127.0.0.1/localhost nên không lộ ra mạng ngoài.
+    """
+    if not path.strip():
+        if os.name == "nt":
+            roots = [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+        else:
+            roots = ["/"]
+        return {"path": "", "parent": None, "entries": [{"name": r, "path": r} for r in roots]}
+
+    target = Path(path.strip())
+    if not target.is_absolute():
+        raise HTTPException(status_code=400, detail="Cần đường dẫn đầy đủ, ví dụ D:\\Anh.")
+    try:
+        target = target.resolve()
+        if not target.is_dir():
+            raise HTTPException(status_code=400, detail="Thư mục không tồn tại.")
+        children = sorted(target.iterdir(), key=lambda c: c.name.lower())
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Không có quyền đọc thư mục này.")
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Không đọc được thư mục: {exc}")
+
+    entries: List[Dict[str, str]] = []
+    for child in children:
+        if child.name.startswith((".", "$")):
+            continue
+        try:
+            if not child.is_dir():
+                continue
+            if getattr(child.stat(), "st_file_attributes", 0) & 0x6:  # ẩn / hệ thống (Windows)
+                continue
+        except OSError:
+            continue
+        entries.append({"name": child.name, "path": str(child)})
+        if len(entries) >= 1000:
+            break
+    parent = str(target.parent) if target.parent != target else ""
+    return {"path": str(target), "parent": parent, "entries": entries}
+
+
+@app.get("/api/topics")
+def api_list_topics() -> Dict[str, Any]:
+    return {
+        "topics": topic_store.list_topics(),
+        "fallback": topic_store.FALLBACK_TOPIC,
+    }
+
+
+@app.post("/api/topics")
+def api_add_topic(payload: TopicRequest) -> Dict[str, Any]:
+    try:
+        return topic_store.add_topic(payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "đã có" in str(exc) else 400, detail=str(exc))
+
+
+@app.put("/api/topics/{name}")
+def api_update_topic(name: str, payload: TopicRequest) -> Dict[str, Any]:
+    """Đổi tên chủ đề (đổi tên cả thư mục trong thư viện ảnh)."""
+    try:
+        new_name = topic_store.normalize_name(payload.name) if payload.name.strip().lower() != name else name
+        if new_name != name:
+            if not any(t["name"] == name for t in topic_store.list_topics()):
+                raise HTTPException(status_code=404, detail="Không tìm thấy chủ đề.")
+            if name == topic_store.FALLBACK_TOPIC:
+                raise ValueError(f"Chủ đề '{name}' là mặc định, không sửa được.")
+            if any(t["name"] == new_name for t in topic_store.list_topics()):
+                raise ValueError(f"Chủ đề '{new_name}' đã có.")
+            if topic_folder_conflicts(name, new_name):
+                raise ValueError(f"Thư mục '{new_name}' đã tồn tại trong thư viện ảnh, hãy dùng tên khác.")
+            rename_topic_folders(name, new_name)
+        updated = topic_store.update_topic(name, new_name)
+        if new_name != name:
+            rename_topic_in_channels(name, new_name)
+            collections_store.rename_topic_in_collections(name, new_name)
+        return updated
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Không tìm thấy chủ đề.")
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "đã có" in str(exc) or "đã tồn tại" in str(exc) else 400, detail=str(exc))
+
+
+@app.delete("/api/topics/{name}")
+def api_remove_topic(name: str) -> Dict[str, Any]:
+    """Xóa chủ đề khỏi danh sách chọn. Thư mục và ảnh đã có trong thư viện ảnh được giữ nguyên."""
+    using = channels_using_topic(name)
+    if using:
+        raise HTTPException(
+            status_code=409,
+            detail="Chủ đề đang được kênh " + ", ".join("@" + u for u in using) + " dùng, hãy đổi nhãn kênh trước.",
+        )
+    try:
+        if not topic_store.remove_topic(name):
+            raise HTTPException(status_code=404, detail="Không tìm thấy chủ đề.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    collections_store.remove_topic_from_collections(name)
+    return {"deleted": True, "name": name}
+
+
+def _store_call(fn, *args):
+    """Gọi kho BST/concept, đổi lỗi thành HTTP: KeyError → 404, 'đã có/đã tồn tại' → 409, còn lại → 400."""
+    try:
+        return fn(*args)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bộ sưu tập hoặc concept.")
+    except ValueError as exc:
+        msg = str(exc)
+        raise HTTPException(status_code=409 if "đã có" in msg or "đã tồn tại" in msg else 400, detail=msg)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Không đổi được tên thư mục: {exc}")
+
+
+@app.get("/api/collections")
+def api_list_collections() -> Dict[str, Any]:
+    return {"collections": collections_store.list_collections(), "unsorted": collections_store.UNSORTED_DIR}
+
+
+@app.post("/api/collections")
+def api_add_collection(payload: CollectionRequest) -> Dict[str, Any]:
+    return _store_call(collections_store.add_collection, payload.name, payload.topics)
+
+
+@app.put("/api/collections/{cid}")
+def api_update_collection(cid: str, payload: CollectionRequest) -> Dict[str, Any]:
+    """Đổi tên (đổi luôn thư mục BST trên đĩa, số giữ nguyên) và/hoặc chủ đề của bộ sưu tập."""
+    return _store_call(collections_store.update_collection, cid, payload.name, payload.topics)
+
+
+@app.delete("/api/collections/{cid}")
+def api_remove_collection(cid: str) -> Dict[str, Any]:
+    """Bỏ bộ sưu tập khỏi danh sách; thư mục và ảnh giữ nguyên."""
+    using = channels_using_collection(cid)
+    if using:
+        raise HTTPException(
+            status_code=409,
+            detail="Bộ sưu tập đang được kênh " + ", ".join("@" + u for u in using) + " dùng, hãy xóa hoặc đổi kênh trước.",
+        )
+    if not collections_store.remove_collection(cid):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bộ sưu tập.")
+    return {"deleted": True, "id": cid}
+
+
+@app.post("/api/collections/{cid}/concepts")
+def api_add_concept(cid: str, payload: ConceptRequest) -> Dict[str, Any]:
+    """Thêm concept, tự cấp số kế tiếp (C01, C02...)."""
+    return _store_call(collections_store.add_concept, cid, payload.outfit, payload.place)
+
+
+@app.put("/api/collections/{cid}/concepts/{kid}")
+def api_update_concept(cid: str, kid: str, payload: ConceptRequest) -> Dict[str, Any]:
+    return _store_call(collections_store.update_concept, cid, kid, payload.outfit, payload.place)
+
+
+@app.delete("/api/collections/{cid}/concepts/{kid}")
+def api_remove_concept(cid: str, kid: str) -> Dict[str, Any]:
+    if not _store_call(collections_store.remove_concept, cid, kid):
+        raise HTTPException(status_code=404, detail="Không tìm thấy concept.")
+    return {"deleted": True, "id": kid}
+
+
 @app.get("/api/channels")
 def api_list_channels() -> List[Dict[str, Any]]:
     channels = list_channels()
@@ -210,7 +446,9 @@ def api_list_channels() -> List[Dict[str, Any]]:
 @app.post("/api/channels")
 def api_add_channel(payload: ChannelCreateRequest) -> Dict[str, Any]:
     try:
-        return add_channel(payload.username, payload.gender, payload.topic, payload.max_posts, payload.note)
+        return add_channel(
+            payload.username, payload.gender, payload.topic, payload.max_posts, payload.note, payload.collection
+        )
     except ValueError as exc:
         status = 409 if "đã có" in str(exc) else 400
         raise HTTPException(status_code=status, detail=str(exc))
@@ -256,7 +494,8 @@ def api_scan_channel(username: str) -> Dict[str, Any]:
         "download_cover": False,
         "download_videos": False,
         "library_gender": channel["gender"],
-        "library_topic": channel["topic"],
+        "library_topic": channel.get("topic", ""),
+        "library_collection": channel.get("collection", ""),
     }
     job = job_manager.create_job("tiktok_profile", [channel["username"]], options)
     mark_scanned(channel["username"], job.id)
@@ -370,11 +609,15 @@ def api_download_zip(subpath: str = Query("")) -> StreamingResponse:
 
 @app.post("/api/open-folder")
 def api_open_folder(payload: OpenFolderRequest) -> Dict[str, Any]:
-    target = _resolve_safe_download_path(payload.subpath or "")
+    if payload.library:
+        target = library_store.LIBRARY_DIR
+    else:
+        target = _resolve_safe_download_path(payload.subpath or "")
     target.mkdir(parents=True, exist_ok=True)
     try:
         if os.name == "nt":
-            os.startfile(str(target))  # type: ignore[attr-defined]
+            # explorer.exe thường hiện lên phía trước hơn os.startfile khi server chạy từ cửa sổ khác
+            subprocess.Popen(["explorer", str(target)])
         return {"opened": True, "path": str(target)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Không thể mở thư mục: {exc}")

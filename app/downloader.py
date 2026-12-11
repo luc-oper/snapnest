@@ -21,7 +21,8 @@ from instaloader.exceptions import (
 )
 
 import requests
-from app.library import sort_into_library, undo_library_files, validate_choice
+from app import collections_store
+from app.library import sort_into_dir, sort_into_library, undo_library_files, validate_choice
 from app.session_manager import authenticate_loader, create_loader, load_saved_cookies
 from app.tiktok_downloader import (
     download_tiktok_item,
@@ -247,7 +248,9 @@ class JobManager:
         finally:
             # Giữ trạng thái "running" trong lúc chia thư viện để UI không ngừng poll trước khi xong.
             final_status = job.status
-            if job.options.get("library_gender") and job.options.get("library_topic"):
+            if job.options.get("library_gender") and (
+                job.options.get("library_collection") or job.options.get("library_topic")
+            ):
                 job.status = "running"
             try:
                 self._sort_to_library(job)
@@ -256,9 +259,14 @@ class JobManager:
 
     def _sort_to_library(self, job: DownloadJob) -> None:
         gender = job.options.get("library_gender") or ""
+        collection = job.options.get("library_collection") or ""
+        concept = job.options.get("library_concept") or ""
         topic = job.options.get("library_topic") or ""
         try:
-            if not validate_choice(gender, topic):
+            if collection:
+                if not collections_store.validate_target(gender, collection, concept):
+                    return
+            elif not validate_choice(gender, topic):  # kiểu cũ giới tính/chủ đề (kênh tạo trước khi có BST)
                 return
             files = {DOWNLOADS_DIR / rel for rel in job.downloaded_files}
             if job.mode in {"posts", "tiktok_posts"}:
@@ -268,7 +276,19 @@ class JobManager:
             files = sorted(f for f in files if f.exists())
             if not files:
                 return
-            job.library_files = [str(p) for p in sort_into_library(files, gender, topic, job.add_log)]
+            if collection:
+                rel, meta = collections_store.resolve_target(gender, collection, concept)
+                meta.update(job_id=job.id, mode=job.mode, targets=job.targets[:5])
+                sources = {}
+                for f in files:
+                    try:
+                        sources[f] = f.relative_to(DOWNLOADS_DIR).as_posix()
+                    except ValueError:
+                        sources[f] = f.name
+                created = sort_into_dir(files, rel, job.add_log, meta, sources)
+            else:
+                created = sort_into_library(files, gender, topic, job.add_log)
+            job.library_files = [str(p) for p in created]
         except Exception as exc:
             job.errors.append(f"Chia thư viện ảnh: {exc}")
             job.add_log(f"Không chia được vào thư viện ảnh: {exc}", "error")

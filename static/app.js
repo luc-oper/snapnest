@@ -147,11 +147,12 @@ $("#downloadForm").addEventListener("submit", async (e) => {
     delay_min: parseFloat($("#optDelayMin").value || "1.5"),
     delay_max: parseFloat($("#optDelayMax").value || "3.5"),
     library_gender: $("#optLibGender")?.value || "",
-    library_topic: $("#optLibTopic")?.value || "",
+    library_collection: libCollectionValue(),
+    library_concept: libConceptValue(),
   };
 
-  if (!!options.library_gender !== !!options.library_topic) {
-    alert("Hãy chọn đủ cả giới tính và chủ đề (hoặc để cả hai là 'Không chia').");
+  if (!!options.library_gender !== !!options.library_collection) {
+    alert("Hãy chọn đủ cả giới tính và bộ sưu tập (hoặc để cả hai là 'Không chia').");
     return;
   }
 
@@ -420,13 +421,28 @@ $("#btnDownloadZip").addEventListener("click", () => {
   window.location.href = url;
 });
 
-$("#btnOpenFolder").addEventListener("click", async () => {
-  await fetch("/api/open-folder", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subpath: state.selectedFolder }),
-  });
-});
+async function openFolder(payload, button) {
+  const old = button.textContent;
+  try {
+    const res = await fetch("/api/open-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Không mở được thư mục.");
+    button.textContent = "Đã mở (xem taskbar). Đã chép đường dẫn";
+    button.title = data.path;
+    try { await navigator.clipboard.writeText(data.path); } catch (_) { /* không chép được thì thôi */ }
+    alert("Đã gửi lệnh mở thư mục:\n" + data.path + "\n\nNếu không thấy cửa sổ hiện ra, hãy nhìn thanh taskbar hoặc dán đường dẫn này (đã chép sẵn) vào thanh địa chỉ của File Explorer.");
+  } catch (err) {
+    button.textContent = "Lỗi: " + err.message;
+  }
+  setTimeout(() => (button.textContent = old), 3500);
+}
+
+$("#btnOpenFolder").addEventListener("click", (e) => openFolder({ subpath: state.selectedFolder }, e.currentTarget));
+$("#btnOpenLibrary").addEventListener("click", (e) => openFolder({ library: true }, e.currentTarget));
 
 // Lightbox
 function openLightbox(item) {
@@ -457,9 +473,174 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+// Chủ đề thư viện (thêm / sửa / xóa) — danh sách chủ đề nạp từ /api/topics
+let topicData = { topics: [], fallback: "khác" };
+let editingTopic = null;
+
+// Thông báo nổi (góc phải trên) cho thành công / thất bại, thấy được dù đang ở đâu trên trang
+function showToast(message, isOk = true) {
+  let box = document.getElementById("toastBox");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "toastBox";
+    box.className = "toast-box";
+    document.body.appendChild(box);
+  }
+  const el = document.createElement("div");
+  el.className = `toast ${isOk ? "toast-ok" : "toast-err"}`;
+  el.innerHTML = `<span class="toast-icon">${isOk ? "✓" : "✕"}</span><span>${escapeHtml(message)}</span>`;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), isOk ? 4000 : 7000);
+}
+
+// Lỗi JavaScript bất ngờ cũng hiện ra để dễ báo lại
+window.addEventListener("error", (e) => showToast("Lỗi giao diện: " + (e.message || "không rõ"), false));
+window.addEventListener("unhandledrejection", (e) =>
+  showToast("Lỗi giao diện: " + ((e.reason && e.reason.message) || e.reason || "không rõ"), false)
+);
+
+function showTopicAlert(message, isOk) {
+  const el = $("#topicAlert");
+  el.textContent = message;
+  el.className = `alert ${isOk ? "alert-ok" : "alert-err"}`;
+  showToast(message, isOk);
+}
+
+function resetTopicForm() {
+  editingTopic = null;
+  $("#topicName").value = "";
+  $("#topicSubmit").textContent = "Thêm chủ đề";
+  $("#topicCancel").hidden = true;
+  if (typeof renderTopicList === "function" && $("#topicList")) renderTopicList();
+}
+
+async function loadTopics() {
+  try {
+    const res = await fetch("/api/topics");
+    topicData = await res.json();
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  // Chủ đề giờ là nhãn của bộ sưu tập: đổ vào ô lọc và các ô tick khi tạo/sửa bộ sưu tập
+  for (const sel of [$("#optColTopicFilter"), $("#colTopicFilter")]) {
+    if (!sel) continue;
+    const current = sel.value;
+    sel.innerHTML =
+      `<option value="">Tất cả chủ đề</option>` +
+      topicData.topics.map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("");
+    if ([...sel.options].some((o) => o.value === current)) sel.value = current;
+  }
+  for (const box of [$("#newColTopics"), $("#colTopics")]) {
+    if (!box) continue;
+    const checked = new Set(getCheckedTopics(box));
+    box.innerHTML =
+      `<span class="topic-chips-label">Chủ đề:</span>` +
+      topicData.topics
+        .map(
+          (t) =>
+            `<label><input type="checkbox" value="${escapeHtml(t.name)}"${checked.has(t.name) ? " checked" : ""} />${escapeHtml(t.name)}</label>`
+        )
+        .join("");
+  }
+  renderTopicList();
+}
+
+function renderTopicList() {
+  const q = ($("#topicSearch")?.value || "").trim().toLowerCase();
+  const shown = topicData.topics.filter((t) => !q || t.name.toLowerCase().includes(q));
+  $("#topicCount").textContent = topicData.topics.length;
+  if (!shown.length) {
+    $("#topicList").innerHTML = `<div class="topic-empty">${q ? "Không có chủ đề nào khớp." : "Chưa có chủ đề nào."}</div>`;
+    return;
+  }
+  $("#topicList").innerHTML = shown
+    .map((t) => {
+      const locked = t.name === topicData.fallback;
+      const editing = t.name === editingTopic;
+      return `
+        <div class="topic-row${editing ? " is-editing" : ""}">
+          <span class="topic-name">📁 ${escapeHtml(t.name)}${locked ? ' <span class="channel-badge">mặc định</span>' : ""}</span>
+          <span class="topic-actions">
+            ${
+              locked
+                ? ""
+                : `<button type="button" class="btn btn-secondary btn-sm" data-topic-edit="${escapeHtml(t.name)}">Sửa</button>
+                   <button type="button" class="btn btn-danger-ghost btn-sm" data-topic-remove="${escapeHtml(t.name)}">Xóa</button>`
+            }
+          </span>
+        </div>`;
+    })
+    .join("");
+}
+
+$("#topicSearch").addEventListener("input", renderTopicList);
+
+$("#topicForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#topicName").value.trim();
+  if (!name) {
+    showTopicAlert("Hãy nhập tên chủ đề.", false);
+    return;
+  }
+  const url = editingTopic ? `/api/topics/${encodeURIComponent(editingTopic)}` : "/api/topics";
+  try {
+    const res = await fetch(url, {
+      method: editingTopic ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail) ? "Tên chủ đề không hợp lệ." : data.detail;
+      showTopicAlert(detail || "Không lưu được chủ đề.", false);
+      return;
+    }
+    showTopicAlert(editingTopic ? `Đã lưu chủ đề "${data.name}".` : `Đã thêm chủ đề "${data.name}".`, true);
+    resetTopicForm();
+    await loadTopics();
+    await loadCollections();
+    fetchChannels();
+  } catch (err) {
+    showTopicAlert("Không thể kết nối server: " + err.message, false);
+  }
+});
+
+$("#topicCancel").addEventListener("click", () => {
+  resetTopicForm();
+  $("#topicAlert").className = "alert hidden";
+});
+
+$("#topicList").addEventListener("click", async (e) => {
+  const editBtn = e.target.closest("[data-topic-edit]");
+  const removeBtn = e.target.closest("[data-topic-remove]");
+  if (editBtn) {
+    const topic = topicData.topics.find((t) => t.name === editBtn.dataset.topicEdit);
+    if (!topic) return;
+    editingTopic = topic.name;
+    $("#topicName").value = topic.name;
+    $("#topicSubmit").textContent = "Lưu thay đổi";
+    $("#topicCancel").hidden = false;
+    $("#topicName").focus();
+    renderTopicList();
+  } else if (removeBtn) {
+    const name = removeBtn.dataset.topicRemove;
+    if (!confirm(`Xóa chủ đề "${name}" khỏi danh sách chọn?\nThư mục và ảnh đã có trong thư viện ảnh vẫn được giữ nguyên.`)) return;
+    const res = await fetch(`/api/topics/${encodeURIComponent(name)}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showTopicAlert(data.detail || "Không xóa được chủ đề.", false);
+      return;
+    }
+    if (editingTopic === name) resetTopicForm();
+    showTopicAlert(`Đã xóa chủ đề "${name}" khỏi danh sách.`, true);
+    await loadTopics();
+    loadCollections();
+  }
+});
+
 // Kênh theo dõi
 $("#chGender").innerHTML = $("#optLibGender").innerHTML;
-$("#chTopic").innerHTML = $("#optLibTopic").innerHTML;
 
 function showChannelAlert(message, isOk) {
   const el = $("#channelAlert");
@@ -478,7 +659,12 @@ async function fetchChannels() {
     }
     list.innerHTML = channels
       .map((c) => {
-        const label = c.gender && c.topic ? `${c.gender} / ${c.topic}` : "không chia thư viện";
+        const col = c.collection ? colData.find((x) => x.id === c.collection) : null;
+        const label = c.gender && c.collection
+          ? `${c.gender} / ${col ? col.label : c.collection + " (đã xóa)"} / _chưa xếp`
+          : c.gender && c.topic
+          ? `${c.gender} / ${c.topic} (kiểu cũ)`
+          : "không chia thư viện";
         const scanned = c.last_scan_at ? `quét lần cuối ${c.last_scan_at}` : "chưa quét";
         const limit = c.max_posts > 0 ? `${c.max_posts} bài/lần` : "tất cả bài";
         let badge = `<span class="channel-badge">Chưa chấm điểm</span>`;
@@ -516,15 +702,15 @@ $("#channelForm").addEventListener("submit", async (e) => {
   const body = {
     username: $("#chUsername").value.trim(),
     gender: $("#chGender").value,
-    topic: $("#chTopic").value,
+    collection: $("#chCollection").value,
     max_posts: parseInt($("#chMaxPosts").value || "20", 10),
   };
   if (!body.username) {
     showChannelAlert("Hãy nhập tên kênh hoặc link kênh TikTok.", false);
     return;
   }
-  if (!!body.gender !== !!body.topic) {
-    showChannelAlert("Hãy chọn đủ cả giới tính và chủ đề (hoặc để cả hai là 'Không chia').", false);
+  if (!!body.gender !== !!body.collection) {
+    showChannelAlert("Hãy chọn đủ cả giới tính và bộ sưu tập (hoặc để cả hai là 'Không chia').", false);
     return;
   }
   try {
@@ -604,9 +790,431 @@ function startChannelScorePolling() {
 }
 
 // Init
-fetchChannels().then(() => {
+loadTopics().then(loadCollections).then(fetchChannels).then(() => {
   if ($("#channelList").textContent.includes("Đang chấm điểm")) startChannelScorePolling();
 });
 fetchSession();
 fetchJobHistory();
 fetchGallery();
+
+
+// Thư mục gốc của thư viện ảnh (chọn bằng hộp thoại Windows hoặc gõ đường dẫn)
+async function loadLibraryRoot() {
+  try {
+    const info = await (await fetch("/api/library-root")).json();
+    $("#libRootPath").value = info.path;
+    $("#libRootMsg").textContent = info.is_default ? "Đang dùng thư mục mặc định." : "Đang dùng thư mục bạn đã chọn.";
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function saveLibraryRoot(path) {
+  const res = await fetch("/api/library-root", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    $("#libRootMsg").textContent = data.detail || "Không đặt được thư mục.";
+    showToast(data.detail || "Không đặt được thư mục.", false);
+    return;
+  }
+  $("#libRootPath").value = data.path;
+  $("#libRootMsg").textContent = (data.is_default ? "Đã về thư mục mặc định: " : "Đã lưu. Ảnh sẽ chia vào: ") + data.path;
+  showToast((data.is_default ? "Đã về thư mục mặc định: " : "Đã lưu thư mục thư viện: ") + data.path, true);
+}
+
+// Trình chọn thư mục ngay trong trang (không dùng hộp thoại Windows)
+const folderPicker = { path: "", parent: null };
+
+async function loadFolder(path) {
+  $("#folderMsg").textContent = "Đang đọc...";
+  try {
+    const res = await fetch(`/api/browse-dirs?path=${encodeURIComponent(path)}`);
+    const data = await res.json();
+    if (!res.ok) {
+      $("#folderMsg").textContent = data.detail || "Không mở được thư mục này.";
+      return;
+    }
+    folderPicker.path = data.path;
+    folderPicker.parent = data.parent;
+    $("#folderCurrent").textContent = data.path || "Chọn một ổ đĩa";
+    $("#folderUp").disabled = data.parent === null;
+    $("#folderPick").disabled = !data.path;
+    $("#folderMsg").textContent = data.entries.length ? "" : "Thư mục này không có thư mục con.";
+    $("#folderList").innerHTML = data.entries
+      .map(
+        (e) =>
+          `<button type="button" class="folder-item" data-path="${escapeHtml(e.path)}">📁 ${escapeHtml(e.name)}</button>`
+      )
+      .join("");
+  } catch (err) {
+    $("#folderMsg").textContent = "Lỗi kết nối server: " + err.message;
+  }
+}
+
+function closeFolderPicker() {
+  $("#folderModal").classList.add("hidden");
+}
+
+$("#libRootBrowse").addEventListener("click", () => {
+  $("#folderModal").classList.remove("hidden");
+  const start = $("#libRootPath").value.trim();
+  loadFolder(start).then(() => {
+    // Đường dẫn gõ tay chưa tồn tại → quay về danh sách ổ đĩa
+    if (!folderPicker.path) loadFolder("");
+  });
+});
+$("#folderList").addEventListener("click", (e) => {
+  const btn = e.target.closest(".folder-item");
+  if (btn) loadFolder(btn.dataset.path);
+});
+$("#folderUp").addEventListener("click", () => loadFolder(folderPicker.parent ?? ""));
+$("#folderDrives").addEventListener("click", () => loadFolder(""));
+$("#folderClose").addEventListener("click", closeFolderPicker);
+$("#folderCancel").addEventListener("click", closeFolderPicker);
+$("#folderBackdrop").addEventListener("click", closeFolderPicker);
+$("#folderPick").addEventListener("click", async () => {
+  if (!folderPicker.path) return;
+  await saveLibraryRoot(folderPicker.path);
+  closeFolderPicker();
+});
+$("#libRootSave").addEventListener("click", () => saveLibraryRoot($("#libRootPath").value.trim()));
+$("#libRootReset").addEventListener("click", () => saveLibraryRoot(""));
+loadLibraryRoot();
+
+
+// ===================== Bộ sưu tập & concept =====================
+let colData = [];
+let editingCol = null; // id BST đang sửa ở khung "Bộ sưu tập"
+let conceptEdit = null; // { cid, kid|null } khi đang thêm/sửa concept ở khung "Bộ sưu tập"
+const NEW_VALUE = "__new__";
+
+function getCheckedTopics(box) {
+  return [...box.querySelectorAll("input:checked")].map((i) => i.value);
+}
+function setCheckedTopics(box, topics) {
+  const set = new Set(topics || []);
+  box.querySelectorAll("input").forEach((i) => (i.checked = set.has(i.value)));
+}
+
+async function apiJson(url, method, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = Array.isArray(data.detail) ? "Dữ liệu không hợp lệ (tên quá dài hoặc trống)." : data.detail;
+    throw new Error(detail || "Thao tác không thành công.");
+  }
+  return data;
+}
+
+function libCollectionValue() {
+  const v = $("#optLibCollection").value;
+  return v === NEW_VALUE ? "" : v;
+}
+function libConceptValue() {
+  const v = $("#optLibConcept").value;
+  return v === NEW_VALUE ? "" : v;
+}
+
+async function loadCollections() {
+  try {
+    colData = (await apiJson("/api/collections", "GET")).collections;
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  renderCollectionSelects();
+  renderColList();
+}
+
+function collectionOptionsHtml(filterTopic, withNew) {
+  const shown = colData.filter((c) => !filterTopic || c.topics.includes(filterTopic));
+  let html = `<option value="">— Không chia —</option>`;
+  html += shown
+    .map((c) => {
+      const tags = c.topics.length ? ` [${c.topics.join(", ")}]` : "";
+      return `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label + tags)}</option>`;
+    })
+    .join("");
+  if (withNew) html += `<option value="${NEW_VALUE}">＋ Bộ sưu tập mới…</option>`;
+  return html;
+}
+
+function renderCollectionSelects() {
+  const sel = $("#optLibCollection");
+  const current = sel.value;
+  sel.innerHTML = collectionOptionsHtml($("#optColTopicFilter").value, true);
+  if ([...sel.options].some((o) => o.value === current) && current !== NEW_VALUE) sel.value = current;
+  const ch = $("#chCollection");
+  const chCurrent = ch.value;
+  ch.innerHTML = collectionOptionsHtml("", false);
+  if ([...ch.options].some((o) => o.value === chCurrent)) ch.value = chCurrent;
+  renderConceptSelect();
+}
+
+function renderConceptSelect(selectId) {
+  const sel = $("#optLibConcept");
+  const col = colData.find((c) => c.id === libCollectionValue());
+  if (!col) {
+    sel.innerHTML = `<option value="">— Chọn bộ sưu tập trước —</option>`;
+    sel.disabled = true;
+  } else {
+    const current = selectId ?? sel.value;
+    sel.disabled = false;
+    sel.innerHTML =
+      `<option value="">Chưa xếp concept (thư mục _chưa xếp)</option>` +
+      col.concepts.map((k) => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.label)}</option>`).join("") +
+      `<option value="${NEW_VALUE}">＋ Concept mới…</option>`;
+    if ([...sel.options].some((o) => o.value === current) && current !== NEW_VALUE) sel.value = current;
+  }
+  updateLibTargetHint();
+}
+
+function updateLibTargetHint() {
+  const gender = $("#optLibGender").value;
+  const col = colData.find((c) => c.id === libCollectionValue());
+  const hint = $("#libTargetHint");
+  if (!gender || !col) {
+    hint.innerHTML = "Chọn giới tính và bộ sưu tập: ảnh tải xong sẽ copy vào <b>ảnh gốc</b>, bản nén vào <b>ảnh nén</b>.";
+    return;
+  }
+  const k = col.concepts.find((x) => x.id === libConceptValue());
+  const path = `${gender}/${col.folder}/${k ? k.folder : "_chưa xếp"}`;
+  hint.innerHTML = `Ảnh sẽ vào: <code>ảnh gốc/${escapeHtml(path)}</code> (bản nén vào <code>ảnh nén/…</code> cùng chỗ).`;
+}
+
+$("#optLibGender").addEventListener("change", updateLibTargetHint);
+$("#optColTopicFilter").addEventListener("change", renderCollectionSelects);
+
+$("#optLibCollection").addEventListener("change", () => {
+  const isNew = $("#optLibCollection").value === NEW_VALUE;
+  $("#newColRow").hidden = !isNew;
+  $("#newConceptRow").hidden = true;
+  if (isNew) {
+    $("#newColName").value = "";
+    setCheckedTopics($("#newColTopics"), $("#optColTopicFilter").value ? [$("#optColTopicFilter").value] : []);
+    $("#newColName").focus();
+  }
+  renderConceptSelect("");
+});
+
+$("#optLibConcept").addEventListener("change", () => {
+  const isNew = $("#optLibConcept").value === NEW_VALUE;
+  $("#newConceptRow").hidden = !isNew;
+  if (isNew) {
+    const col = colData.find((c) => c.id === libCollectionValue());
+    $("#newConceptCol").textContent = col ? col.label : "";
+    $("#newConceptOutfit").value = "";
+    $("#newConceptPlace").value = "";
+    $("#newConceptOutfit").focus();
+  }
+  updateLibTargetHint();
+});
+
+$("#newColCancel").addEventListener("click", () => {
+  $("#newColRow").hidden = true;
+  $("#optLibCollection").value = "";
+  renderConceptSelect("");
+});
+
+$("#newColCreate").addEventListener("click", async () => {
+  try {
+    const col = await apiJson("/api/collections", "POST", {
+      name: $("#newColName").value.trim(),
+      topics: getCheckedTopics($("#newColTopics")),
+    });
+    showToast(`Đã tạo bộ sưu tập ${col.label}.`, true);
+    $("#newColRow").hidden = true;
+    $("#optColTopicFilter").value = "";
+    await loadCollections();
+    $("#optLibCollection").value = col.id;
+    renderConceptSelect("");
+  } catch (err) {
+    showToast(err.message, false);
+  }
+});
+
+$("#newConceptCancel").addEventListener("click", () => {
+  $("#newConceptRow").hidden = true;
+  $("#optLibConcept").value = "";
+  updateLibTargetHint();
+});
+
+$("#newConceptCreate").addEventListener("click", async () => {
+  const cid = libCollectionValue();
+  try {
+    const k = await apiJson(`/api/collections/${encodeURIComponent(cid)}/concepts`, "POST", {
+      outfit: $("#newConceptOutfit").value.trim(),
+      place: $("#newConceptPlace").value.trim(),
+    });
+    showToast(`Đã tạo concept ${k.label}.`, true);
+    $("#newConceptRow").hidden = true;
+    await loadCollections();
+    $("#optLibCollection").value = cid;
+    renderConceptSelect(k.id);
+  } catch (err) {
+    showToast(err.message, false);
+  }
+});
+
+// ----- Khung quản lý "Bộ sưu tập" -----
+function renderColList() {
+  $("#colCount").textContent = colData.length;
+  const q = ($("#colSearch").value || "").trim().toLowerCase();
+  const topic = $("#colTopicFilter").value;
+  const shown = colData.filter((c) => {
+    if (topic && !c.topics.includes(topic)) return false;
+    if (!q) return true;
+    return (
+      c.label.toLowerCase().includes(q) || c.concepts.some((k) => k.label.toLowerCase().includes(q))
+    );
+  });
+  if (!shown.length) {
+    $("#colList").innerHTML = `<div class="topic-empty">${
+      colData.length ? "Không có bộ sưu tập nào khớp." : "Chưa có bộ sưu tập nào. Nhập tên ở trên để tạo."
+    }</div>`;
+    return;
+  }
+  $("#colList").innerHTML = shown
+    .map((c) => {
+      const concepts = c.concepts.length
+        ? c.concepts
+            .map(
+              (k) => `
+          <div class="concept-row">
+            <span>${escapeHtml(k.label)} <code>${escapeHtml(k.folder)}</code></span>
+            <span class="topic-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-concept-edit="${escapeHtml(c.id)}|${escapeHtml(k.id)}">Sửa</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" data-concept-remove="${escapeHtml(c.id)}|${escapeHtml(k.id)}">Xóa</button>
+            </span>
+          </div>`
+            )
+            .join("")
+        : `<div class="col-meta">Chưa có concept nào.</div>`;
+      return `
+        <div class="col-item${editingCol === c.id ? " is-editing" : ""}">
+          <div class="col-head">
+            <div>
+              <div class="col-title">📁 ${escapeHtml(c.label)}</div>
+              <div class="col-meta">Chủ đề: ${c.topics.length ? escapeHtml(c.topics.join(", ")) : "chưa gắn"} · <code>${escapeHtml(c.folder)}</code></div>
+            </div>
+            <span class="topic-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-concept-add="${escapeHtml(c.id)}">＋ Concept</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-col-edit="${escapeHtml(c.id)}">Sửa</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" data-col-remove="${escapeHtml(c.id)}">Xóa</button>
+            </span>
+          </div>
+          <div class="col-concepts">${concepts}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+$("#colSearch").addEventListener("input", renderColList);
+$("#colTopicFilter").addEventListener("change", renderColList);
+
+function resetColForm() {
+  editingCol = null;
+  $("#colName").value = "";
+  setCheckedTopics($("#colTopics"), []);
+  $("#colSubmit").textContent = "Thêm bộ sưu tập";
+  $("#colCancel").hidden = true;
+  renderColList();
+}
+
+function closeConceptForm() {
+  conceptEdit = null;
+  $("#conceptForm").hidden = true;
+}
+
+$("#colForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = { name: $("#colName").value.trim(), topics: getCheckedTopics($("#colTopics")) };
+  try {
+    const col = editingCol
+      ? await apiJson(`/api/collections/${encodeURIComponent(editingCol)}`, "PUT", body)
+      : await apiJson("/api/collections", "POST", body);
+    showToast(editingCol ? `Đã lưu ${col.label}.` : `Đã tạo bộ sưu tập ${col.label}.`, true);
+    resetColForm();
+    await loadCollections();
+    fetchChannels();
+  } catch (err) {
+    showToast(err.message, false);
+  }
+});
+
+$("#colCancel").addEventListener("click", resetColForm);
+$("#conceptCancel").addEventListener("click", closeConceptForm);
+
+$("#conceptForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!conceptEdit) return;
+  const { cid, kid } = conceptEdit;
+  const body = { outfit: $("#conceptOutfit").value.trim(), place: $("#conceptPlace").value.trim() };
+  try {
+    const url = `/api/collections/${encodeURIComponent(cid)}/concepts` + (kid ? `/${encodeURIComponent(kid)}` : "");
+    const k = await apiJson(url, kid ? "PUT" : "POST", body);
+    showToast(kid ? `Đã lưu concept ${k.label}.` : `Đã tạo concept ${k.label}.`, true);
+    closeConceptForm();
+    await loadCollections();
+  } catch (err) {
+    showToast(err.message, false);
+  }
+});
+
+$("#colList").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const d = btn.dataset;
+  if (d.colEdit) {
+    const c = colData.find((x) => x.id === d.colEdit);
+    if (!c) return;
+    editingCol = c.id;
+    $("#colName").value = c.name;
+    setCheckedTopics($("#colTopics"), c.topics);
+    $("#colSubmit").textContent = `Lưu ${c.id}`;
+    $("#colCancel").hidden = false;
+    $("#colName").focus();
+    renderColList();
+  } else if (d.colRemove) {
+    const c = colData.find((x) => x.id === d.colRemove);
+    if (!c || !confirm(`Xóa ${c.label} khỏi danh sách?\nThư mục và ảnh đã có trong thư viện ảnh vẫn được giữ nguyên.`)) return;
+    try {
+      await apiJson(`/api/collections/${encodeURIComponent(c.id)}`, "DELETE");
+      showToast(`Đã xóa ${c.label} khỏi danh sách.`, true);
+      if (editingCol === c.id) resetColForm();
+      await loadCollections();
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  } else if (d.conceptAdd || d.conceptEdit) {
+    const [cid, kid] = (d.conceptAdd || d.conceptEdit).split("|");
+    const c = colData.find((x) => x.id === cid);
+    const k = kid ? c?.concepts.find((x) => x.id === kid) : null;
+    if (!c) return;
+    conceptEdit = { cid, kid: k ? k.id : null };
+    $("#conceptFormTitle").textContent = k ? `Sửa ${k.id} trong ${c.id}:` : `Concept mới trong ${c.id}:`;
+    $("#conceptOutfit").value = k ? k.outfit : "";
+    $("#conceptPlace").value = k ? k.place || "" : "";
+    $("#conceptForm").hidden = false;
+    $("#conceptOutfit").focus();
+    $("#conceptForm").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else if (d.conceptRemove) {
+    const [cid, kid] = d.conceptRemove.split("|");
+    if (!confirm(`Xóa concept ${kid} của ${cid} khỏi danh sách?\nThư mục và ảnh giữ nguyên. Số ${kid} sẽ không được dùng lại.`)) return;
+    try {
+      await apiJson(`/api/collections/${encodeURIComponent(cid)}/concepts/${encodeURIComponent(kid)}`, "DELETE");
+      showToast(`Đã xóa concept ${kid}.`, true);
+      await loadCollections();
+    } catch (err) {
+      showToast(err.message, false);
+    }
+  }
+});

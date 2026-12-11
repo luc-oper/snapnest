@@ -1,4 +1,4 @@
-"""Danh sách kênh TikTok theo dõi: lưu ở data/channels.json, mỗi kênh gắn sẵn nhãn nam/nữ + chủ đề."""
+"""Danh sách kênh TikTok theo dõi: lưu ở data/channels.json, mỗi kênh gắn sẵn nhãn nam/nữ + bộ sưu tập (hoặc chủ đề, kiểu cũ)."""
 import json
 import re
 import threading
@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.collections_store import validate_target
 from app.library import validate_choice
 from app.tiktok_downloader import extract_tiktok_username
 
@@ -57,10 +58,18 @@ def add_channel(
     topic: str = "",
     max_posts: int = 20,
     note: str = "",
+    collection: str = "",
 ) -> Dict[str, Any]:
-    """Thêm kênh. ValueError nếu tên/nhãn không hợp lệ hoặc kênh đã có."""
+    """Thêm kênh. ValueError nếu tên/nhãn không hợp lệ hoặc kênh đã có.
+
+    Nhãn mới: giới tính + bộ sưu tập (ảnh vào BST../_chưa xếp). Nhãn cũ giới tính + chủ đề vẫn nhận.
+    """
     name = normalize_username(username)
-    validate_choice(gender or None, topic or None)  # cả hai hoặc không chọn gì
+    if collection:
+        validate_target(gender or None, collection)
+        topic = ""
+    else:
+        validate_choice(gender or None, topic or None)  # cả hai hoặc không chọn gì
     with _lock:
         channels = _load()
         if any(c["username"] == name for c in channels):
@@ -69,6 +78,7 @@ def add_channel(
             "username": name,
             "gender": gender or "",
             "topic": topic or "",
+            "collection": collection or "",
             "max_posts": max(0, int(max_posts)),
             "note": (note or "").strip()[:200],
             "added_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -164,6 +174,27 @@ def _score_worker(username: str) -> None:
     finally:
         with _lock:
             _scoring.discard(username)
+
+
+def channels_using_collection(cid: str) -> List[str]:
+    return [c["username"] for c in list_channels() if c.get("collection") == cid]
+
+
+def channels_using_topic(topic: str) -> List[str]:
+    return [c["username"] for c in list_channels() if c.get("topic") == topic]
+
+
+def rename_topic_in_channels(old: str, new: str) -> None:
+    """Khi đổi tên chủ đề, cập nhật nhãn của các kênh đang dùng nó."""
+    with _lock:
+        channels = _load()
+        changed = False
+        for c in channels:
+            if c.get("topic") == old:
+                c["topic"] = new
+                changed = True
+        if changed:
+            _save(channels)
 
 
 def mark_scanned(username: str, job_id: str) -> None:

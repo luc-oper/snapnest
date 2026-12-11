@@ -1,4 +1,6 @@
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -88,18 +90,39 @@ def download_binary_file(
     return final_path
 
 
+_tikwm_lock = threading.Lock()
+_tikwm_last_call = 0.0
+TIKWM_MIN_INTERVAL = 1.2  # tikwm miễn phí giới hạn 1 request/giây (dùng chung cho mọi luồng: quét + chấm điểm)
+
+
+def _tikwm_throttle() -> None:
+    global _tikwm_last_call
+    with _tikwm_lock:
+        wait = TIKWM_MIN_INTERVAL - (time.monotonic() - _tikwm_last_call)
+        if wait > 0:
+            time.sleep(wait)
+        _tikwm_last_call = time.monotonic()
+
+
 def fetch_tiktok_post_info(session: requests.Session, url: str) -> Dict[str, Any]:
-    resp = session.post(
-        TIKWM_POST_API,
-        data={"url": url, "hd": 1},
-        headers=DEFAULT_HEADERS,
-        timeout=25,
-    )
-    resp.raise_for_status()
-    payload = resp.json()
-    if payload.get("code") != 0 or not payload.get("data"):
-        raise RuntimeError(payload.get("msg") or "Không lấy được dữ liệu từ link TikTok.")
-    return payload["data"]
+    msg = ""
+    for attempt in range(4):
+        _tikwm_throttle()
+        resp = session.post(
+            TIKWM_POST_API,
+            data={"url": url, "hd": 1},
+            headers=DEFAULT_HEADERS,
+            timeout=25,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("code") == 0 and payload.get("data"):
+            return payload["data"]
+        msg = payload.get("msg") or "Không lấy được dữ liệu từ link TikTok."
+        if "limit" not in msg.lower():
+            break
+        time.sleep(2 * (attempt + 1))  # dính giới hạn tốc độ: nghỉ rồi thử lại
+    raise RuntimeError(msg)
 
 
 def fetch_tiktok_user_posts_page(

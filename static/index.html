@@ -24,7 +24,8 @@
           <span id="sessionBadgeText">Chưa cấu hình cookie</span>
         </div>
         <button id="btnOpenSessionModal" class="btn btn-secondary">Cài đặt Cookie</button>
-        <button id="btnOpenFolder" class="btn btn-ghost" title="Mở thư mục lưu ảnh trên Windows">Mở thư mục tải</button>
+        <button id="btnOpenFolder" class="btn btn-ghost" title="Mở thư mục downloads trên Windows">Mở thư mục tải</button>
+        <button id="btnOpenLibrary" class="btn btn-ghost" title="Mở thư mục thư viện ảnh (đã chia nam/nữ/chủ đề)">Mở thư viện ảnh</button>
       </div>
     </header>
 
@@ -153,29 +154,65 @@
               <label class="checkbox"><input type="checkbox" id="optSaveMetadata" /> Lưu Metadata (.json)</label>
             </div>
 
-            <div class="grid-2">
-              <div class="field">
-                <label class="field-label" for="optLibGender">Giới tính (chia vào thư viện ảnh)</label>
-                <select id="optLibGender">
-                  <option value="">— Không chia —</option>
-                  <option value="nam">Nam</option>
-                  <option value="nữ">Nữ</option>
-                </select>
+            <div class="lib-pick">
+              <div class="lib-pick-title">Lưu vào thư viện ảnh</div>
+              <div class="grid-3">
+                <div class="field">
+                  <label class="field-label" for="optLibGender">Giới tính</label>
+                  <select id="optLibGender">
+                    <option value="">— Không chia —</option>
+                    <option value="nam">Nam</option>
+                    <option value="nữ">Nữ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="optLibCollection">Bộ sưu tập</label>
+                  <select id="optLibCollection"></select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="optLibConcept">Concept</label>
+                  <select id="optLibConcept" disabled></select>
+                </div>
               </div>
-              <div class="field">
-                <label class="field-label" for="optLibTopic">Chủ đề</label>
-                <select id="optLibTopic">
-                  <option value="">— Không chia —</option>
-                  <option value="tết">Tết</option>
-                  <option value="áo dài">Áo dài</option>
-                  <option value="phong cảnh">Phong cảnh</option>
-                  <option value="địa điểm">Địa điểm</option>
-                  <option value="khác">Khác</option>
-                </select>
+              <div class="lib-filter">
+                <label class="field-label" for="optColTopicFilter">Lọc bộ sưu tập theo chủ đề</label>
+                <select id="optColTopicFilter"></select>
               </div>
-            </div>
-            <p class="hint">Chọn cả giới tính và chủ đề: ảnh tải xong sẽ tự copy vào <b>thư viện ảnh/ảnh gốc</b>, bản nén vào <b>ảnh nén</b>.</p>
 
+              <div id="newColRow" class="inline-new" hidden>
+                <div class="inline-new-title">Bộ sưu tập mới</div>
+                <input id="newColName" type="text" maxlength="40" placeholder="Tên, ví dụ: Xuân 2027" autocomplete="off" />
+                <div class="topic-chips" id="newColTopics"></div>
+                <div class="inline-new-actions">
+                  <button type="button" id="newColCreate" class="btn btn-primary btn-sm">Tạo bộ sưu tập</button>
+                  <button type="button" id="newColCancel" class="btn btn-ghost btn-sm">Hủy</button>
+                </div>
+              </div>
+
+              <div id="newConceptRow" class="inline-new" hidden>
+                <div class="inline-new-title">Concept mới trong <span id="newConceptCol"></span></div>
+                <div class="grid-2">
+                  <input id="newConceptOutfit" type="text" maxlength="40" placeholder="Trang phục, ví dụ: Áo dài hồng" autocomplete="off" />
+                  <input id="newConceptPlace" type="text" maxlength="40" placeholder="Bối cảnh (không bắt buộc), ví dụ: Chùa Một Cột" autocomplete="off" />
+                </div>
+                <div class="inline-new-actions">
+                  <button type="button" id="newConceptCreate" class="btn btn-primary btn-sm">Tạo concept</button>
+                  <button type="button" id="newConceptCancel" class="btn btn-ghost btn-sm">Hủy</button>
+                </div>
+              </div>
+
+              <p class="hint" id="libTargetHint">Chọn giới tính và bộ sưu tập: ảnh tải xong sẽ copy vào <b>ảnh gốc</b>, bản nén vào <b>ảnh nén</b>.</p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="libRootPath">Thư mục thư viện ảnh</label>
+              <div class="lib-root-row">
+                <input id="libRootPath" type="text" placeholder="Ví dụ: D:/Anh/thu-vien" autocomplete="off" />
+                <button type="button" id="libRootBrowse" class="btn btn-secondary btn-sm">Chọn thư mục…</button>
+                <button type="button" id="libRootSave" class="btn btn-secondary btn-sm">Lưu</button>
+                <button type="button" id="libRootReset" class="btn btn-ghost btn-sm">Mặc định</button>
+              </div>
+              <div id="libRootMsg" class="hint"></div>
+            </div>
             <div class="grid-2">
               <div class="field">
                 <label class="field-label" for="optDelayMin">Nghỉ tối thiểu giữa các bài (giây)</label>
@@ -245,7 +282,7 @@
       <div class="panel-header">
         <div>
           <h2>Kênh theo dõi</h2>
-          <p class="subtitle">Gắn sẵn nam/nữ và chủ đề cho từng kênh TikTok. Mỗi lần quét chỉ lấy bài ảnh và tự chia vào thư viện ảnh.</p>
+          <p class="subtitle">Gắn sẵn nam/nữ và bộ sưu tập cho từng kênh TikTok. Mỗi lần quét chỉ lấy bài ảnh, ảnh vào thư mục <b>_chưa xếp</b> của bộ sưu tập để bạn xếp concept sau.</p>
         </div>
       </div>
 
@@ -259,8 +296,8 @@
           <select id="chGender" class="select"></select>
         </div>
         <div class="field">
-          <label class="field-label" for="chTopic">Chủ đề</label>
-          <select id="chTopic" class="select"></select>
+          <label class="field-label" for="chCollection">Bộ sưu tập</label>
+          <select id="chCollection" class="select"></select>
         </div>
         <div class="field">
           <label class="field-label" for="chMaxPosts">Số bài/lần (0 = tất cả)</label>
@@ -273,6 +310,57 @@
       <div id="channelList" class="channel-list">
         <div class="gallery-empty">Chưa có kênh nào được theo dõi.</div>
       </div>
+    </section>
+
+    <!-- Collections & concepts -->
+    <section class="card collections-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Bộ sưu tập <span id="colCount" class="count-badge">0</span></h2>
+          <p class="subtitle">Mỗi bộ sưu tập có nhiều concept (trang phục + bối cảnh). Thư mục: <code>nam|nữ/BST01_tên/C01_trang-phục_bối-cảnh</code>. Đổi tên chỉ đổi phần chữ, số giữ nguyên. Xóa chỉ bỏ khỏi danh sách, ảnh giữ nguyên.</p>
+        </div>
+      </div>
+
+      <form id="colForm" class="col-form">
+        <input id="colName" type="text" maxlength="40" placeholder="Tên bộ sưu tập mới, ví dụ: Tết cổ phục" autocomplete="off" aria-label="Tên bộ sưu tập" />
+        <button type="submit" id="colSubmit" class="btn btn-primary">Thêm bộ sưu tập</button>
+        <button type="button" id="colCancel" class="btn btn-ghost" hidden>Hủy sửa</button>
+        <div class="topic-chips" id="colTopics"></div>
+      </form>
+
+      <form id="conceptForm" class="col-form concept-form" hidden>
+        <span class="inline-new-title" id="conceptFormTitle"></span>
+        <input id="conceptOutfit" type="text" maxlength="40" placeholder="Trang phục" autocomplete="off" aria-label="Trang phục" />
+        <input id="conceptPlace" type="text" maxlength="40" placeholder="Bối cảnh (không bắt buộc)" autocomplete="off" aria-label="Bối cảnh" />
+        <button type="submit" id="conceptSubmit" class="btn btn-primary">Lưu concept</button>
+        <button type="button" id="conceptCancel" class="btn btn-ghost">Hủy</button>
+      </form>
+
+      <div class="col-toolbar">
+        <input id="colSearch" class="topic-search" type="search" placeholder="Tìm bộ sưu tập hoặc concept…" autocomplete="off" aria-label="Tìm bộ sưu tập" />
+        <select id="colTopicFilter" class="select" aria-label="Lọc theo chủ đề"></select>
+      </div>
+      <div id="colList" class="col-list"></div>
+    </section>
+
+    <!-- Library topics -->
+    <section class="card topics-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Chủ đề thư viện <span id="topicCount" class="count-badge">0</span></h2>
+          <p class="subtitle">Chủ đề là nhãn gắn cho bộ sưu tập (tết, áo dài…), dùng để lọc. Thư mục chủ đề kiểu cũ (<code>nữ/áo dài/</code>) giữ nguyên.</p>
+        </div>
+      </div>
+
+      <form id="topicForm" class="topic-form">
+        <input id="topicName" type="text" maxlength="30" placeholder="Tên chủ đề mới, ví dụ: sườn xám" autocomplete="off" aria-label="Tên chủ đề" />
+        <button type="submit" id="topicSubmit" class="btn btn-primary">Thêm chủ đề</button>
+        <button type="button" id="topicCancel" class="btn btn-ghost" hidden>Hủy sửa</button>
+      </form>
+      <div id="topicAlert" class="alert hidden"></div>
+
+      <input id="topicSearch" class="topic-search" type="search" placeholder="Tìm chủ đề…" autocomplete="off" aria-label="Tìm chủ đề" />
+      <div id="topicList" class="topic-list"></div>
     </section>
 
     <!-- Gallery Section -->
@@ -328,6 +416,33 @@
         <div class="modal-footer-right">
           <button id="btnVerifySession" class="btn btn-secondary">Kiểm tra phiên hiện tại</button>
           <button id="btnSaveSession" class="btn btn-primary">Lưu & Xác thực</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Folder picker Modal -->
+  <div id="folderModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="folderBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Chọn thư mục thư viện ảnh</h3>
+        <button type="button" id="folderClose" class="icon-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="folder-bar">
+          <button type="button" id="folderUp" class="btn btn-secondary btn-sm">&uarr; Lên trên</button>
+          <button type="button" id="folderDrives" class="btn btn-ghost btn-sm">Ổ đĩa</button>
+          <code id="folderCurrent" class="folder-current">—</code>
+        </div>
+        <div id="folderList" class="folder-list"></div>
+        <div id="folderMsg" class="hint"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="hint">Bấm tên thư mục để mở bên trong.</span>
+        <div class="modal-footer-right">
+          <button type="button" id="folderCancel" class="btn btn-ghost">Hủy</button>
+          <button type="button" id="folderPick" class="btn btn-primary" disabled>Chọn thư mục này</button>
         </div>
       </div>
     </div>
