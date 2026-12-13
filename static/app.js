@@ -13,6 +13,7 @@ $$(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     const mode = btn.dataset.mode;
     state.mode = mode;
+    hideDupBox();
     $$(".tab").forEach((b) => b.classList.toggle("active", b === btn));
     $$(".mode-section").forEach((sec) =>
       sec.classList.toggle("active", sec.dataset.section === mode)
@@ -136,6 +137,89 @@ function parseLines(text) {
     .filter(Boolean);
 }
 
+// ===== Check trùng link (theo ID bài) =====
+// Lần bấm "Bắt đầu tải" đầu: hỏi server bài nào đã tải. Có trùng thì hiện khung chọn và dừng;
+// bấm lại (danh sách link không đổi) thì tải theo lựa chọn Bỏ qua / Vẫn tải.
+let dupState = null; // { sig, dups }
+
+function hideDupBox() {
+  dupState = null;
+  const box = $("#dupBox");
+  box.classList.add("hidden");
+  box.innerHTML = "";
+}
+
+function renderDupBox(dups, newCount) {
+  const box = $("#dupBox");
+  const rows = dups
+    .map((d, i) => {
+      const where = d.repeat && !d.at
+        ? "Trùng với link khác trong danh sách"
+        : `Đã tải ${escapeHtml(d.at)} · ${d.where.length ? d.where.map(escapeHtml).join("; ") : "chưa chia vào thư viện"}`;
+      return `<div class="dup-row">
+        <div class="dup-info">${escapeHtml(d.id)}<small>${where}</small></div>
+        <div class="dup-choice">
+          <label><input type="radio" name="dup${i}" value="skip" checked /> Bỏ qua</label>
+          <label><input type="radio" name="dup${i}" value="keep" /> Vẫn tải</label>
+        </div>
+      </div>`;
+    })
+    .join("");
+  box.innerHTML = `<div class="dup-title">${dups.length} bài đã tải trước đây</div>${rows}
+    <div class="dup-foot">${newCount} bài mới sẽ được tải. Chọn xong bấm "Bắt đầu tải" lần nữa.</div>`;
+  box.classList.remove("hidden");
+}
+
+async function checkDuplicateLinks(targets) {
+  const sig = targets.join("\n");
+  if (dupState && dupState.sig === sig) {
+    const skip = new Set();
+    dupState.dups.forEach((d, i) => {
+      const choice = document.querySelector(`input[name="dup${i}"]:checked`);
+      if (!choice || choice.value === "skip") skip.add(d.target);
+    });
+    hideDupBox();
+    const kept = targets.filter((t) => !skip.has(t));
+    if (kept.length === 0) {
+      alert("Tất cả link đều đã tải trước đây, không còn link nào để tải.");
+      return null;
+    }
+    return kept;
+  }
+
+  const btn = $("#btnStartDownload");
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Đang kiểm tra trùng…";
+  try {
+    const res = await fetch("/api/check-duplicates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targets }),
+    });
+    if (!res.ok) return targets; // không check được thì vẫn cho tải như trước
+    const data = await res.json();
+    if (!data.duplicates || data.duplicates.length === 0) {
+      hideDupBox();
+      return targets;
+    }
+    dupState = { sig, dups: data.duplicates };
+    renderDupBox(data.duplicates, data.new_count);
+    return null;
+  } catch (err) {
+    return targets;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+["#postTargets", "#tiktokPostTargets"].forEach((sel) => {
+  $(sel)?.addEventListener("input", () => {
+    if (dupState) hideDupBox();
+  });
+});
+
 $("#downloadForm").addEventListener("submit", async (e) => {
   e.preventDefault();
 
@@ -189,6 +273,12 @@ $("#downloadForm").addEventListener("submit", async (e) => {
   if (targets.length === 0) {
     alert("Vui lòng nhập ít nhất 1 mục tiêu (username, link bài viết hoặc hashtag).");
     return;
+  }
+
+  if (state.mode === "posts" || state.mode === "tiktok_posts") {
+    const kept = await checkDuplicateLinks(targets);
+    if (!kept) return;
+    targets = kept;
   }
 
   const btnStart = $("#btnStartDownload");

@@ -65,9 +65,13 @@ Lưu ý hành vi:
 
 ## API (main.py)
 
-`/api/collections` (GET/POST), `/api/collections/{cid}` (PUT/DELETE), `/api/collections/{cid}/concepts` (POST), `/api/collections/{cid}/concepts/{kid}` (PUT/DELETE), `/api/topics` (GET/POST), `/api/topics/{name}` (PUT/DELETE), `/api/library-root` (GET/POST), `/api/browse-dirs`, `/api/channels` (GET/POST), `/api/channels/{username}` (DELETE), `/api/channels/{username}/scan` (POST), `/api/session` (GET/POST/DELETE), `/api/session/verify`, `/api/jobs` (GET/POST), `/api/jobs/{id}`, `/api/jobs/{id}/cancel`, `/api/jobs/{id}/undo-library`, `/api/gallery` (GET/DELETE), `/api/download-zip`, `/api/open-folder`, `/api/health`.
+`/api/collections` (GET/POST), `/api/collections/{cid}` (PUT/DELETE), `/api/collections/{cid}/concepts` (POST), `/api/collections/{cid}/concepts/{kid}` (PUT/DELETE), `/api/topics` (GET/POST), `/api/topics/{name}` (PUT/DELETE), `/api/library-root` (GET/POST), `/api/browse-dirs`, `/api/channels` (GET/POST), `/api/channels/{username}` (DELETE), `/api/channels/{username}/scan` (POST), `/api/session` (GET/POST/DELETE), `/api/session/verify`, `/api/jobs` (GET/POST), `/api/check-duplicates` (POST), `/api/jobs/{id}`, `/api/jobs/{id}/cancel`, `/api/jobs/{id}/undo-library`, `/api/gallery` (GET/DELETE), `/api/download-zip`, `/api/open-folder`, `/api/health`.
 
 Mọi đường dẫn từ client phải đi qua `_resolve_safe_download_path` (chống path traversal ra ngoài `downloads/`). Giữ nguyên khi thêm endpoint mới. Danh sách category trong `api_gallery` được hardcode — khi thêm mode/thư mục output mới, cập nhật danh sách này.
+
+## Check trùng bài (app/seen_posts.py)
+
+Chỉ check theo **ID bài** (TikTok: số video id; Instagram: shortcode), không có file dữ liệu riêng: `build_seen()` dựng lại danh sách mỗi lần từ tên tệp/thư mục trong `downloads/` (`tiktok_posts`, `tiktok_profiles`, `posts`, `profiles`) và `index.jsonl` (để biết nơi lưu BST/concept). `key_for_target` mở link rút gọn `vt./vm.tiktok.com` để lấy ID. Tab `posts`/`tiktok_posts`: lần bấm "Bắt đầu tải" đầu gọi `POST /api/check-duplicates`, có trùng thì hiện khung `#dupBox` (mỗi bài chọn Bỏ qua/Vẫn tải, mặc định Bỏ qua), bấm lại mới tải; sửa ô link hoặc đổi tab thì khung ẩn. Mode `tiktok_profile` (cả quét kênh) tự bỏ qua bài đã tải và ghi log "Bỏ qua <id> (đã tải dd/mm/yyyy)". Các mode khác không đổi.
 
 ## Kênh theo dõi (app/channels.py)
 

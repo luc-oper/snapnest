@@ -13,6 +13,9 @@
   --accent: #833ab4;
   --success: #16a34a;
   --warning: #d97706;
+  --warning-soft: #fef6e4;
+  --warning-border: #f6d38f;
+  --warning-text: #92400e;
   --danger: #dc2626;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 20px rgba(16, 24, 40, 0.06);
@@ -1203,3 +1206,28 @@ select:focus,
   font-size: 13px;
 }
 .concept-row code { font-size: 11.5px; color: var(--text-muted); }
+
+/* Check trùng link (theo ID bài) */
+.dup-box {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.dup-box.hidden { display: none; }
+.dup-title { font-weight: 600; color: var(--warning-text); margin-bottom: 6px; }
+.dup-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px dashed var(--warning-border);
+}
+.dup-info { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.dup-info small { display: block; color: var(--text-muted); }
+.dup-choice { display: flex; gap: 10px; flex-shrink: 0; white-space: nowrap; }
+.dup-choice label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.dup-foot { margin-top: 6px; color: var(--text-soft); }

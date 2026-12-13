@@ -38,6 +38,7 @@ from app import library as library_store
 from app.library import rename_topic_folders, topic_folder_conflicts, validate_choice
 from app import topics as topic_store
 from app import collections_store
+from app import seen_posts
 from app.session_manager import (
     clear_saved_cookies,
     get_session_summary,
@@ -207,6 +208,17 @@ def api_create_job(payload: CreateJobRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
     job = job_manager.create_job(payload.mode, cleaned_targets, payload.options)
     return job.to_dict()
+
+
+class CheckDuplicatesRequest(BaseModel):
+    targets: List[str] = Field(default_factory=list, max_length=500)
+
+
+@app.post("/api/check-duplicates")
+def api_check_duplicates(payload: CheckDuplicatesRequest) -> Dict[str, Any]:
+    """Tra link dán vào: bài nào đã tải trước đây (theo ID bài TikTok / shortcode Instagram)."""
+    targets = [t.strip() for t in payload.targets if t and t.strip()]
+    return seen_posts.check_targets(targets)
 
 
 @app.get("/api/jobs")

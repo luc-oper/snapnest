@@ -21,7 +21,7 @@ from instaloader.exceptions import (
 )
 
 import requests
-from app import collections_store
+from app import collections_store, seen_posts
 from app.library import sort_into_dir, sort_into_library, undo_library_files, validate_choice
 from app.session_manager import authenticate_loader, create_loader, load_saved_cookies
 from app.tiktok_downloader import (
@@ -914,11 +914,18 @@ class JobManager:
         save_metadata = bool(job.options.get("save_metadata", False))
 
         session = requests.Session()
+        seen = seen_posts.build_seen()  # bài đã tải trước đây: bỏ qua, không tải lại
 
         def handle(item: Dict[str, Any], target_dir: Path) -> None:
             images = item.get("images") or []
             is_slideshow = isinstance(images, list) and len(images) > 0
             job.processed_items += 1
+
+            post_id = str(item.get("video_id") or item.get("id") or "")
+            if post_id and f"tiktok:{post_id}" in seen:
+                job.skipped_items += 1
+                job.add_log(f"Bỏ qua {post_id} (đã tải {seen[f'tiktok:{post_id}']['at']}).")
+                return
 
             if only_slideshows and not is_slideshow:
                 job.skipped_items += 1
