@@ -334,3 +334,123 @@ def download_profiles_with_browser(
             finally:
                 page.remove_listener("response", handler)
             delay()
+
+
+def _walk_posts(obj: Any, acc: Dict[str, Dict[str, Any]]) -> None:
+    """Gom mọi object bài viết (có code + media + user.username) trong JSON bất kỳ."""
+    if isinstance(obj, dict):
+        user = obj.get("user")
+        if (
+            obj.get("code")
+            and ("image_versions2" in obj or "carousel_media" in obj)
+            and isinstance(user, dict)
+            and user.get("username")
+        ):
+            acc.setdefault(obj["code"], obj)
+        for v in obj.values():
+            _walk_posts(v, acc)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_posts(v, acc)
+
+
+def download_search_with_browser(
+    queries: List[str],
+    query_dir: Callable[[str], Path],
+    max_posts: int,
+    include_video: bool,
+    save_caption: bool,
+    save_metadata: bool,
+    is_seen: Callable[[str], Optional[str]],
+    log: Callable[[str, str], None],
+    cancelled: Callable[[], bool],
+    add_total: Callable[[int], None],
+    on_post: Callable[[Path, List[Path]], None],
+    on_skip: Callable[[], None],
+    delay: Callable[[], None],
+    headless: bool = True,
+) -> None:
+    """Tìm theo từ khóa / hashtag trên Instagram (trang explore/search/keyword), cuộn và tải ảnh.
+
+    Dữ liệu bài lấy từ các phản hồi /api/graphql mà chính trang tìm kiếm tải về.
+    Chỉ tính bài có ảnh; bài đã tải trước đây (is_seen trả về ngày tải) được bỏ qua.
+    """
+    from urllib.parse import quote
+
+    with open_instagram(headless) as (page, session):
+        for query in queries:
+            if cancelled():
+                return
+            log(f"[Tìm kiếm] Đang tìm \"{query}\" trên Instagram...", "info")
+            responses: List[Any] = []
+            handler = lambda r: responses.append(r) if ("/api/graphql" in r.url or "/api/v1/" in r.url) else None  # noqa: E731
+            page.on("response", handler)
+            try:
+                page.goto(
+                    "https://www.instagram.com/explore/search/keyword/?q=" + quote(query),
+                    wait_until="domcontentloaded",
+                    timeout=45000,
+                )
+                page.wait_for_timeout(5000)
+                if "/accounts/login" in page.url:
+                    raise RuntimeError("Trình duyệt chưa đăng nhập Instagram. Hãy dán lại cookie mới.")
+                out_dir = query_dir(query)
+                add_total(max_posts)
+                done: set = set()
+                count = 0
+                read_upto = 0
+                empty_rounds = 0
+                first = True
+                while not cancelled():
+                    found: Dict[str, Dict[str, Any]] = {}
+                    for r in responses[read_upto:]:
+                        try:
+                            _walk_posts(json.loads(r.text()), found)
+                        except Exception:
+                            pass
+                    read_upto = len(responses)
+                    fresh = [p for c, p in found.items() if c not in done]
+                    if first and not fresh:
+                        log(f"Không tìm thấy bài nào cho \"{query}\". Tiêu đề trang: {page.title()[:80]}", "warning")
+                        break
+                    first = False
+                    stop = False
+                    for item in fresh:
+                        code = item["code"]
+                        done.add(code)
+                        if cancelled():
+                            return
+                        if max_posts and count >= max_posts:
+                            stop = True
+                            break
+                        if not extract_media(item, include_video):
+                            continue  # bài chỉ có video khi không tải video
+                        count += 1
+                        seen_at = is_seen(code)
+                        if seen_at:
+                            log(f"Bỏ qua {code} (đã tải {seen_at}).", "info")
+                            on_skip()
+                            continue
+                        owner = item["user"]["username"]
+                        try:
+                            saved = _save_media(
+                                session, item, code, out_dir, include_video, log, save_caption, save_metadata
+                            )
+                        except Exception as exc:
+                            log(f"Lỗi tải bài {code}: {exc}", "error")
+                            saved = []
+                        on_post(out_dir, saved)
+                        if saved:
+                            log(f"[\"{query}\"] Bài {code} (@{owner}): +{len(saved)} tệp.", "success")
+                    if stop:
+                        break
+                    empty_rounds = 0 if fresh else empty_rounds + 1
+                    if empty_rounds >= 3:
+                        log(f"Đã hết kết quả cho \"{query}\" (lấy được {count} bài có ảnh).", "info")
+                        break
+                    page.mouse.wheel(0, 5000)
+                    page.wait_for_timeout(2500)
+                    delay()
+            finally:
+                page.remove_listener("response", handler)
+            delay()

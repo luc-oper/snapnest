@@ -38,8 +38,11 @@
           <button class="tab" data-mode="posts">IG Link Bài viết</button>
           <button class="tab" data-mode="stories">IG Stories / Reels</button>
           <button class="tab" data-mode="hashtag">IG Hashtag</button>
+          <button class="tab" data-mode="ig_search">IG Tìm kiếm</button>
           <button class="tab tab-tiktok" data-mode="tiktok_profile">TikTok Kênh</button>
           <button class="tab tab-tiktok" data-mode="tiktok_posts">TikTok Link</button>
+          <button class="tab tab-threads" data-mode="threads_profile">Threads Trang cá nhân</button>
+          <button class="tab tab-threads" data-mode="threads_posts">Threads Link</button>
         </div>
 
         <form id="downloadForm" class="form-body">
@@ -143,6 +146,46 @@
               <label class="checkbox"><input type="checkbox" id="tiktokPostCover" checked /> Tải ảnh bìa (Cover) nếu là bài Video</label>
             </div>
             <p class="hint">Không cần đăng nhập cookie cho các bài TikTok công khai. Tự động tải full bộ ảnh nếu là bài dạng Photo Mode.</p>
+          </div>
+
+          <!-- Mode: IG Search -->
+          <div class="mode-section" data-section="ig_search">
+            <label class="field-label" for="searchTargets">Từ khóa hoặc hashtag (mỗi dòng 1 từ khóa)</label>
+            <textarea id="searchTargets" rows="3" placeholder="Ví dụ:&#10;tết hà nội&#10;#aodaitet"></textarea>
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="searchMaxPosts">Số bài có ảnh tối đa mỗi từ khóa (0 = tất cả)</label>
+                <input id="searchMaxPosts" type="number" min="0" value="20" />
+              </div>
+              <div class="field align-end">
+                <label class="checkbox"><input type="checkbox" id="searchVisible" /> Hiện cửa sổ Chrome</label>
+              </div>
+            </div>
+            <p class="hint">Tìm như ô tìm kiếm của Instagram (cần cookie đã lưu), chỉ lấy bài có ảnh, bỏ qua bài đã tải trước đây. Kết quả là bài Instagram cho là liên quan nên có thể lẫn ảnh không đúng ý.</p>
+          </div>
+
+          <!-- Mode: Threads Profile -->
+          <div class="mode-section" data-section="threads_profile">
+            <label class="field-label" for="threadsProfileTargets">Username hoặc link trang Threads (mỗi dòng 1 tài khoản)</label>
+            <textarea id="threadsProfileTargets" rows="3" placeholder="Ví dụ:&#10;instagram&#10;https://www.threads.com/@username"></textarea>
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="threadsMaxPosts">Số bài có ảnh tối đa mỗi tài khoản (0 = tất cả)</label>
+                <input id="threadsMaxPosts" type="number" min="0" value="20" />
+              </div>
+              <div class="field align-end">
+                <label class="checkbox"><input type="checkbox" id="threadsProfileVisible" /> Hiện cửa sổ Chrome</label>
+              </div>
+            </div>
+            <p class="hint">Chỉ lấy bài có ảnh (bỏ bài chữ), bỏ qua bài đã tải trước đây. Không cần đăng nhập, nhưng khi chưa đăng nhập Threads chỉ cho xem một số bài gần nhất; muốn lấy nhiều hơn thì tick "Hiện cửa sổ Chrome" và đăng nhập Threads một lần trong cửa sổ đó.</p>
+          </div>
+
+          <!-- Mode: Threads Posts -->
+          <div class="mode-section" data-section="threads_posts">
+            <label class="field-label" for="threadsPostTargets">Danh sách link bài Threads (mỗi dòng 1 link)</label>
+            <textarea id="threadsPostTargets" rows="5" placeholder="Ví dụ:&#10;https://www.threads.com/@user/post/Dxxxxxxxxxx"></textarea>
+            <label class="checkbox"><input type="checkbox" id="threadsPostVisible" /> Hiện cửa sổ Chrome</label>
+            <p class="hint">Tải toàn bộ ảnh trong bài (cả bài nhiều ảnh). Không cần đăng nhập với bài công khai. Dùng Google Chrome đã cài trên máy, chạy ẩn.</p>
           </div>
 
           <!-- Common Options -->

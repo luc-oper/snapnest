@@ -214,7 +214,7 @@ async function checkDuplicateLinks(targets) {
   }
 }
 
-["#postTargets", "#tiktokPostTargets"].forEach((sel) => {
+["#postTargets", "#tiktokPostTargets", "#threadsPostTargets"].forEach((sel) => {
   $(sel)?.addEventListener("input", () => {
     if (dupState) hideDupBox();
   });
@@ -268,6 +268,17 @@ $("#downloadForm").addEventListener("submit", async (e) => {
   } else if (state.mode === "tiktok_posts") {
     targets = parseLines($("#tiktokPostTargets").value);
     options.download_cover = $("#tiktokPostCover").checked;
+  } else if (state.mode === "ig_search") {
+    targets = parseLines($("#searchTargets").value);
+    options.max_posts = parseInt($("#searchMaxPosts").value || "20", 10);
+    options.browser_visible = $("#searchVisible").checked;
+  } else if (state.mode === "threads_profile") {
+    targets = parseLines($("#threadsProfileTargets").value);
+    options.max_posts = parseInt($("#threadsMaxPosts").value || "20", 10);
+    options.browser_visible = $("#threadsProfileVisible").checked;
+  } else if (state.mode === "threads_posts") {
+    targets = parseLines($("#threadsPostTargets").value);
+    options.browser_visible = $("#threadsPostVisible").checked;
   }
 
   if (targets.length === 0) {
@@ -275,7 +286,7 @@ $("#downloadForm").addEventListener("submit", async (e) => {
     return;
   }
 
-  if (state.mode === "posts" || state.mode === "tiktok_posts") {
+  if (["posts", "tiktok_posts", "threads_posts"].includes(state.mode)) {
     const kept = await checkDuplicateLinks(targets);
     if (!kept) return;
     targets = kept;

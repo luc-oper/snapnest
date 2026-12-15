@@ -1,4 +1,4 @@
-"""Check trùng bài theo ID: TikTok (số video id) và Instagram (shortcode).
+"""Check trùng bài theo ID: TikTok (số video id), Instagram và Threads (mã bài).
 
 Không có file dữ liệu riêng: danh sách bài đã tải được dựng lại mỗi lần từ
 `downloads/` (tên thư mục/tệp chứa ID) và file chỉ mục `index.jsonl` của thư viện
@@ -22,6 +22,7 @@ TIKTOK_ID_IN_URL = re.compile(r"/(?:video|photo|v)/(\d{8,25})")
 TIKTOK_ID_FILE = re.compile(r"^(\d{15,25})(?:_|\.)")
 TIKTOK_ID_DIR = re.compile(r"_(\d{15,25})$")
 IG_SHORTCODE_URL = re.compile(r"instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", re.IGNORECASE)
+THREADS_POST_URL = re.compile(r"threads\.(?:com|net)/@[A-Za-z0-9._]+/post/([A-Za-z0-9_-]+)", re.IGNORECASE)
 IG_SHORTCODE_BARE = re.compile(r"^[A-Za-z0-9_-]{5,20}$")
 IG_BROWSER_FILE = re.compile(r"^([A-Za-z0-9_-]+)_\d{2}$")
 IG_LOADER_FILE = re.compile(r"_UTC_([A-Za-z0-9_-]+?)(?:_\d+)?$")
@@ -71,6 +72,9 @@ def key_for_target(raw: str, resolve: bool = True) -> Optional[str]:
             if m:
                 return f"tiktok:{m.group(1)}"
         return None
+    m = THREADS_POST_URL.search(text)
+    if m:
+        return f"threads:{m.group(1)}"
     m = IG_SHORTCODE_URL.search(text)
     if m:
         return f"ig:{m.group(1)}"
@@ -94,13 +98,17 @@ def _keys_from_path(rel: str) -> List[str]:
             m = TIKTOK_ID_DIR.search(parts[1])
             if m:
                 keys.append(f"tiktok:{m.group(1)}")
-    elif top in {"posts", "profiles"}:
+    elif top in {"threads_posts", "threads_profiles"}:
+        m = IG_BROWSER_FILE.match(name.stem)
+        if m and (top == "threads_profiles" or (len(parts) >= 2 and parts[1].endswith("_" + m.group(1)))):
+            keys.append(f"threads:{m.group(1)}")
+    elif top in {"posts", "profiles", "ig_search"}:
         stem = name.stem
         m = IG_BROWSER_FILE.match(stem) or IG_LOADER_FILE.search(stem)
         if m:
             sc = m.group(1)
             # posts/<chủ>_<shortcode>: chỉ nhận khi tên thư mục khớp, tránh đoán sai
-            if top == "profiles" or (len(parts) >= 2 and parts[1].endswith("_" + sc)):
+            if top in {"profiles", "ig_search"} or (len(parts) >= 2 and parts[1].endswith("_" + sc)):
                 keys.append(f"ig:{sc}")
     return keys
 
@@ -129,7 +137,7 @@ def build_seen() -> Dict[str, Dict[str, Any]]:
         return info
 
     if DOWNLOADS_DIR.exists():
-        for top in ("tiktok_posts", "tiktok_profiles", "posts", "profiles"):
+        for top in ("tiktok_posts", "tiktok_profiles", "posts", "profiles", "threads_posts", "threads_profiles", "ig_search"):
             base = DOWNLOADS_DIR / top
             if not base.exists():
                 continue

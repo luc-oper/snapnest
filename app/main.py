@@ -85,7 +85,7 @@ class SessionSaveRequest(BaseModel):
 
 
 class CreateJobRequest(BaseModel):
-    mode: str = Field(..., pattern="^(profile|posts|stories|hashtag|tiktok_profile|tiktok_posts)$")
+    mode: str = Field(..., pattern="^(profile|posts|stories|hashtag|tiktok_profile|tiktok_posts|threads_profile|threads_posts|ig_search)$")
     targets: List[str] = Field(..., min_length=1)
     options: Dict[str, Any] = Field(default_factory=dict)
 
@@ -538,6 +538,9 @@ def api_gallery(
         "hashtags",
         "tiktok_profiles",
         "tiktok_posts",
+        "threads_profiles",
+        "threads_posts",
+        "ig_search",
     ]:
         cat_dir = root / cat_name
         if not cat_dir.exists():

@@ -11,9 +11,16 @@
 - **IG Hashtag**: Quét bài viết theo hashtag (tùy chọn Top Posts).
 - **Đăng nhập bằng Cookie**: Hỗ trợ dán chuỗi `Cookie`, JSON xuất từ Cookie-Editor, Netscape `cookies.txt` hoặc giá trị `sessionid` — không cần nhập mật khẩu.
 
+### Instagram tìm kiếm theo từ khóa
+- **IG Tìm kiếm**: Nhập từ khóa hoặc hashtag (vd. `tết hà nội`, `#aodaitet`), tool tìm như ô tìm kiếm Instagram qua Chrome thật (cần cookie), tải ảnh các bài có ảnh, bỏ bài đã tải. Lưu ở `downloads/ig_search/<từ_khóa>/`.
+
 ### TikTok (Photo Slideshow & Video không logo)
 - **TikTok Kênh**: Nhập username hoặc link kênh TikTok để tải toàn bộ ảnh từ các bài **Photo Slideshow**, tùy chọn lọc chỉ bài ảnh hoặc tải kèm ảnh bìa / video không watermark.
 - **TikTok Link**: Hỗ trợ dán danh sách link TikTok bài ảnh (`/photo/...`), video (`/video/...`) và link rút gọn (`vt.tiktok.com`, `vm.tiktok.com`).
+
+### Threads (qua Chrome thật, không cần đăng nhập)
+- **Threads Trang cá nhân**: Nhập username/link `threads.com/@user`, tải ảnh các bài có ảnh mới nhất (bỏ bài chữ, bỏ bài đã tải). Chưa đăng nhập thì Threads chỉ cho xem khoảng chục bài gần nhất; tick "Hiện cửa sổ Chrome" và đăng nhập Threads một lần để lấy nhiều hơn.
+- **Threads Link**: Dán link bài `threads.com/@user/post/...` (cả `threads.net`), tải toàn bộ ảnh trong bài.
 
 ### Tiện ích chung
 - Chống chặn rate-limit với khoảng nghỉ ngẫu nhiên (`delay_min` – `delay_max`).
@@ -41,3 +48,5 @@ Chọn cả **Giới tính** và **Chủ đề** khi tải: ảnh được copy 
 - `downloads/hashtags/<tag>/` — Bài viết theo Hashtag Instagram
 - `downloads/tiktok_profiles/<username>/` — Ảnh & Video theo kênh TikTok
 - `downloads/tiktok_posts/<author>_<id>/` — Ảnh & Video theo link TikTok
+- `downloads/threads_profiles/<user>/` — Ảnh trang cá nhân Threads
+- `downloads/threads_posts/<user>_<code>/` — Ảnh theo link bài Threads

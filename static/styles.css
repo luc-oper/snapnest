@@ -14,6 +14,7 @@
   --success: #16a34a;
   --warning: #d97706;
   --warning-soft: #fef6e4;
+  --threads: #101010;
   --warning-border: #f6d38f;
   --warning-text: #92400e;
   --danger: #dc2626;
@@ -202,6 +203,11 @@ body {
 .tab.tab-tiktok.active {
   background: linear-gradient(135deg, #0bb5bd, #fe2c55);
   box-shadow: 0 3px 10px rgba(254, 44, 85, 0.28);
+}
+
+.tab.tab-threads.active {
+  background: var(--threads);
+  box-shadow: 0 3px 10px rgba(16, 16, 16, 0.25);
 }
 
 /* Form */

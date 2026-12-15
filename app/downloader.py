@@ -269,7 +269,7 @@ class JobManager:
             elif not validate_choice(gender, topic):  # kiểu cũ giới tính/chủ đề (kênh tạo trước khi có BST)
                 return
             files = {DOWNLOADS_DIR / rel for rel in job.downloaded_files}
-            if job.mode in {"posts", "tiktok_posts"}:
+            if job.mode in {"posts", "tiktok_posts", "threads_posts"}:
                 # Mỗi bài có thư mục riêng: chia cả file đã tải từ trước (tải lại cùng link vẫn vào thư viện).
                 for rel_dir in job.output_dirs:
                     files |= {Path(p) for p in snapshot_media_files(DOWNLOADS_DIR / rel_dir)}
@@ -302,9 +302,18 @@ class JobManager:
         download_captions = bool(job.options.get("download_captions", False))
 
         use_browser = job.mode in {"posts", "profile"} and bool(job.options.get("use_browser"))
-        if job.mode in {"tiktok_profile", "tiktok_posts"} or use_browser:
+        is_threads = job.mode in {"threads_profile", "threads_posts"}
+        if job.mode == "ig_search":
+            use_browser = True
+        if job.mode in {"tiktok_profile", "tiktok_posts"} or use_browser or is_threads:
             try:
-                if use_browser and job.mode == "profile":
+                if job.mode == "ig_search":
+                    self._run_ig_search(job)
+                elif job.mode == "threads_profile":
+                    self._run_threads_profile(job)
+                elif job.mode == "threads_posts":
+                    self._run_threads_posts(job)
+                elif use_browser and job.mode == "profile":
                     self._run_ig_browser_profile(job)
                 elif use_browser:
                     self._run_ig_browser_posts(job)
@@ -327,7 +336,7 @@ class JobManager:
                         "warning" if job.errors else "success",
                     )
             except Exception as exc:
-                msg = f"Lỗi hệ thống {'(trình duyệt)' if use_browser else 'TikTok'}: {exc}"
+                msg = f"Lỗi hệ thống {'Threads' if is_threads else '(trình duyệt)' if use_browser else 'TikTok'}: {exc}"
                 job.errors.append(msg)
                 job.add_log(msg, "error")
                 job.status = "failed"
@@ -901,6 +910,171 @@ class JobManager:
             cancelled=job.cancel_event.is_set,
             add_total=add_total,
             on_post=on_post,
+            delay=lambda: self._sleep_delay(job),
+            headless=not bool(job.options.get("browser_visible", False)),
+        )
+
+    def _add_rel_files(self, job: DownloadJob, saved: List[Path]) -> None:
+        for p in saved:
+            try:
+                rel = p.relative_to(DOWNLOADS_DIR).as_posix()
+            except ValueError:
+                continue
+            if rel not in job.downloaded_files:
+                job.downloaded_files.append(rel)
+
+    def _run_ig_search(self, job: DownloadJob) -> None:
+        """Tìm theo từ khóa / hashtag Instagram qua Chrome thật; bỏ qua bài đã tải trước đây."""
+        from app.browser_ig import download_search_with_browser
+
+        queries = []
+        for raw in job.targets:
+            q = " ".join(raw.split())[:80]
+            if q and q not in queries:
+                queries.append(q)
+        if not queries:
+            job.add_log("Không có từ khóa nào để tìm.", "error")
+            return
+
+        seen = seen_posts.build_seen()
+        max_posts = option_int(job.options, "max_posts", 20)
+
+        def query_dir(query: str) -> Path:
+            d = DOWNLOADS_DIR / "ig_search" / sanitize_filename(query.lstrip("#").replace(" ", "_"))
+            self._register_output_dir(job, d)
+            return d
+
+        def add_total(n: int) -> None:
+            job.total_items += n
+
+        def is_seen(code: str) -> Optional[str]:
+            info = seen.get(f"ig:{code}")
+            return info["at"] if info else None
+
+        def on_post(target_dir: Path, saved: List[Path]) -> None:
+            self._add_rel_files(job, saved)
+            job.processed_items += 1
+            if not saved:
+                job.skipped_items += 1
+
+        def on_skip() -> None:
+            job.processed_items += 1
+            job.skipped_items += 1
+
+        download_search_with_browser(
+            queries=queries,
+            query_dir=query_dir,
+            max_posts=max_posts,
+            include_video=bool(job.options.get("download_videos", False)),
+            save_caption=bool(job.options.get("download_captions", False)),
+            save_metadata=bool(job.options.get("save_metadata", False)),
+            is_seen=is_seen,
+            log=lambda message, level="info": self._browser_log(job, message, level),
+            cancelled=job.cancel_event.is_set,
+            add_total=add_total,
+            on_post=on_post,
+            on_skip=on_skip,
+            delay=lambda: self._sleep_delay(job),
+            headless=not bool(job.options.get("browser_visible", False)),
+        )
+
+    def _run_threads_posts(self, job: DownloadJob) -> None:
+        """Tải link bài Threads qua Chrome thật (xem app/browser_threads.py)."""
+        from app.browser_threads import download_threads_posts, extract_threads_post
+
+        posts = []
+        for raw in job.targets:
+            parsed = extract_threads_post(raw)
+            if parsed:
+                posts.append(parsed)
+            else:
+                job.add_log(f"Không nhận diện được link bài Threads: {raw}", "warning")
+        job.total_items = len(posts)
+        if not posts:
+            job.add_log("Không có link bài Threads hợp lệ nào để tải.", "error")
+            return
+
+        def target_for(owner: str, code: str) -> Path:
+            d = DOWNLOADS_DIR / "threads_posts" / f"{sanitize_filename(owner)}_{code}"
+            self._register_output_dir(job, d)
+            return d
+
+        def on_files(code: str, target_dir: Path, saved: List[Path]) -> None:
+            self._add_rel_files(job, saved)
+            job.processed_items += 1
+            if not saved:
+                job.skipped_items += 1
+
+        def on_fail() -> None:
+            job.processed_items += 1
+
+        download_threads_posts(
+            posts=posts,
+            target_for=target_for,
+            include_video=bool(job.options.get("download_videos", False)),
+            save_caption=bool(job.options.get("download_captions", False)),
+            save_metadata=bool(job.options.get("save_metadata", False)),
+            log=lambda message, level="info": self._browser_log(job, message, level),
+            cancelled=job.cancel_event.is_set,
+            on_files=on_files,
+            on_fail=on_fail,
+            delay=lambda: self._sleep_delay(job),
+            headless=not bool(job.options.get("browser_visible", False)),
+        )
+
+    def _run_threads_profile(self, job: DownloadJob) -> None:
+        """Quét trang cá nhân Threads qua Chrome thật; bỏ qua bài đã tải trước đây."""
+        from app.browser_threads import download_threads_profiles, extract_threads_username
+
+        usernames = []
+        for raw in job.targets:
+            u = extract_threads_username(raw)
+            if u:
+                usernames.append(u)
+            else:
+                job.add_log(f"Không nhận diện được tài khoản Threads: {raw}", "warning")
+        if not usernames:
+            job.add_log("Không có tài khoản Threads hợp lệ nào.", "error")
+            return
+
+        seen = seen_posts.build_seen()
+        max_posts = option_int(job.options, "max_posts", 20)
+
+        def profile_dir(username: str) -> Path:
+            d = DOWNLOADS_DIR / "threads_profiles" / sanitize_filename(username)
+            self._register_output_dir(job, d)
+            return d
+
+        def add_total(n: int) -> None:
+            job.total_items += n
+
+        def is_seen(code: str) -> Optional[str]:
+            info = seen.get(f"threads:{code}")
+            return info["at"] if info else None
+
+        def on_post(code: str, target_dir: Path, saved: List[Path]) -> None:
+            self._add_rel_files(job, saved)
+            job.processed_items += 1
+            if not saved:
+                job.skipped_items += 1
+
+        def on_skip() -> None:
+            job.processed_items += 1
+            job.skipped_items += 1
+
+        download_threads_profiles(
+            usernames=usernames,
+            profile_dir=profile_dir,
+            max_posts=max_posts,
+            include_video=bool(job.options.get("download_videos", False)),
+            save_caption=bool(job.options.get("download_captions", False)),
+            save_metadata=bool(job.options.get("save_metadata", False)),
+            is_seen=is_seen,
+            log=lambda message, level="info": self._browser_log(job, message, level),
+            cancelled=job.cancel_event.is_set,
+            add_total=add_total,
+            on_post=on_post,
+            on_skip=on_skip,
             delay=lambda: self._sleep_delay(job),
             headless=not bool(job.options.get("browser_visible", False)),
         )
